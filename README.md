@@ -48,7 +48,7 @@ Android Auto doesn't let you watch videos, even when the car is parked and you'r
 </tr>
 </table>
 
-<sub>Screenshots from the Android Auto desktop head unit. Video: <i>Big Buck Bunny</i> © Blender Foundation, CC BY 3.0.</sub>
+<sub>Screenshots of AutoTube's car screen, taken in its preview on an Android emulator. Video: <i>Big Buck Bunny</i> © Blender Foundation, CC BY 3.0.</sub>
 
 ## 🚀 Install in 2 minutes (no computer)
 
@@ -116,9 +116,33 @@ Nothing. There are no accounts, analytics or trackers of our own, and the full s
 </details>
 
 <details>
-<summary><b>It closes when I move it to the other side of the screen</b></summary>
+<summary><b>How do I put the video on the other side of a wide car screen?</b></summary>
 
-A known issue on some Android Auto layouts that is still being investigated. Please share the car log (phone app → Settings → Share car log) in an [issue](https://github.com/debkol35/autotube/issues).
+Use Android Auto's own layout setting:
+- **Where:** in the car, Settings → **Change layout**; or on the phone, Android Auto settings → Change layout.
+- **What to pick:** "Media closer to the driver" puts the big panel (where AutoTube plays) on the far side from the driver. "Navigation closer to the driver" puts it on the driver's side.
+
+For example, in a right-hand-drive car, "Media closer to the driver" moves the video to the left, the passenger side. Android Auto doesn't let apps move themselves.
+</details>
+
+<details>
+<summary><b>AutoTube disappears when I touch the map</b></summary>
+
+On wide screens Android Auto shows a small map beside every app. Touching it opens Maps in the big panel, so Android Auto puts AutoTube in the background.
+- **It isn't a crash:** AutoTube stays open.
+- **To get back:** tap AutoTube's icon in Android Auto's app bar. It returns to the same video.
+</details>
+
+<details>
+<summary><b>Why doesn't full screen cover the whole car screen?</b></summary>
+
+AutoTube's full screen fills all the space Android Auto gives it. On wide screens, Android Auto always keeps its own icon bar and the small map or media panel beside any app except Google Maps, and apps can't hide them. On standard 16:9 screens, that space is nearly the whole display.
+</details>
+
+<details>
+<summary><b>Something else went wrong</b></summary>
+
+Share the car log (phone app → Settings → Share car log) in an [issue](https://github.com/debkol35/autotube/issues).
 </details>
 
 ## ⭐ Help AutoTube grow
