@@ -3,6 +3,7 @@
     <uses
         name="service"
         tools:ignore="InvalidUsesTagAttribute" />
+    <uses name="media" />
     <uses
         name="projection"
         tools:ignore="InvalidUsesTagAttribute" />

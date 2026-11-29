@@ -48,7 +48,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * video mode and the driving cover. Used by both the Android Auto CarActivity and the phone preview.
  */
 @SuppressLint("ViewConstructor", "SetJavaScriptEnabled")
-class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
+class CarScreen(
+    ctx: Context,
+    private val inCar: Boolean,
+    /** Plays on in the background with a media session, like in the car (phone preview: test builds only). */
+    private val carLike: Boolean = inCar,
+) : FrameLayout(ctx) {
 
     private val prefs = Prefs(ctx)
     private val main = Handler(Looper.getMainLooper())
@@ -98,6 +103,31 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
             if (destroyed || !fullMode || fullBar.visibility != VISIBLE) return
             refreshMediaState()
             main.postDelayed(this, 500)
+        }
+    }
+
+    /** Keeps the media card's time and length current while playing. */
+    private val mediaTick: Runnable = object : Runnable {
+        override fun run() {
+            if (destroyed || !playing) return
+            refreshMediaState()
+            main.postDelayed(this, 5000)
+        }
+    }
+
+    /** The media session's (and steering wheel's) controls act on the page's video. */
+    private val mediaPlayer = object : CarMedia.Player {
+        override fun play() = runVideo("if(v&&v.paused)v.play();")
+        override fun pause() = runVideo("if(v&&!v.paused)v.pause();")
+        override fun skip(seconds: Double) = mediaJs("skip", seconds)
+        override fun seekTo(seconds: Double) = mediaJs("seek", seconds)
+
+        private fun runVideo(js: String) {
+            if (!destroyed) web.evaluateJavascript("(function(){$JS_MAIN_VIDEO $js})()") { main.postDelayed({ refreshMediaState() }, 300) }
+        }
+
+        private fun mediaJs(action: String, value: Double) {
+            if (!destroyed) web.evaluateJavascript("$JS_MEDIA_CMD('$action', $value)") { main.postDelayed({ refreshMediaState() }, 300) }
         }
     }
 
@@ -245,6 +275,7 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
                 val t = o.optDouble("t", 0.0)
                 val d = o.optDouble("d", -1.0)
                 setPlaying(!o.optBoolean("p", true))
+                if (carLike) CarMedia.setPosition(t, d)
                 muteBtn.setImageResource(if (o.optBoolean("m")) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
                 if (d > 0) {
                     seek.isEnabled = true
@@ -378,6 +409,7 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
 
     fun start() {
         Bridge.attach(bridgeListener)
+        if (carLike) CarMedia.attach(context, mediaPlayer)
         guard.start()
         onDriveState(guard.state)
         main.postDelayed(recheck, RECHECK_MS)
@@ -397,9 +429,26 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
     fun pause() { web.onPause() }
     fun resume() { web.onResume() }
 
+    /**
+     * Android Auto put another app in front (for example the map was tapped). The video keeps
+     * playing; the car log records whether it really did, for the next problem report.
+     */
+    fun carHidden() {
+        if (destroyed) return
+        CarLog.add(context, "car hidden, playing=$playing")
+        main.postDelayed({
+            if (!destroyed) web.evaluateJavascript(JS_MEDIA_STATE) { r -> CarLog.add(context, "5 s after hiding: video $r") }
+        }, 5000)
+    }
+
+    fun carShown() {
+        if (!destroyed) CarLog.add(context, "car shown, playing=$playing")
+    }
+
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        if (carLike) CarMedia.detach(mediaPlayer)
         Bridge.detach(bridgeListener)
         guard.stop()
         keyboard.shutdown()
@@ -467,11 +516,28 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
     }
 
     private fun setPlaying(p: Boolean) {
-        if (p != playing) Log.d(TAG, "playing=$p")
+        if (p != playing) {
+            Log.d(TAG, "playing=$p")
+            if (carLike) {
+                if (p) { updateMediaInfo(); main.removeCallbacks(mediaTick); main.postDelayed(mediaTick, 1000) }
+                CarMedia.setPlaying(p)
+            }
+        }
         playing = p
         val icon = if (p) R.drawable.ic_pause else R.drawable.ic_play
         playBtn.setImageResource(icon)
         fullPlayBtn.setImageResource(icon)
+    }
+
+    /** Title, site and picture for the media card. */
+    private fun updateMediaInfo() {
+        if (!carLike || destroyed) return
+        val url = web.url ?: return
+        if (url == Service.START_URL) return
+        val s = service
+        val t = web.title.orEmpty().removeSuffix(" - YouTube").trim()
+            .takeUnless { it.isEmpty() || it.startsWith("http") || it == "YouTube" } ?: s.label
+        CarMedia.setInfo(t, s.label, if (s == Service.YOUTUBE && YouTubeLinks.isWatchPage(url)) YouTubeLinks.videoId(url) else null)
     }
 
     /** Full screen: hides our rail and everything on the page except the video. */
@@ -673,6 +739,8 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
         // Debug builds only: lets chrome://inspect (DevTools over adb) look inside the page.
         if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         w.setBackgroundColor(BG)
+        w.keepAwake = carLike
+        if (inCar) w.onLifecycle = { CarLog.add(context, it) }
         w.isLongClickable = false
         w.setOnLongClickListener { true }
         w.isHapticFeedbackEnabled = false
@@ -753,6 +821,7 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
             pageIsWeb = Service.forUrl(url) == Service.WEB
             blocked.set(0)
             updateAddressBar()
@@ -768,19 +837,23 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
             view.evaluateJavascript(JS_INIT, null)
             if (fullMode) view.evaluateJavascript("$JS_FIT(true)", null)
             if (adBlockOn && pageIsWeb) view.evaluateJavascript("$JS_STYLE('autotube-adcss', ${JSONObject.quote(AdBlock.CSS)})", null)
             remember(url)
             updateAddressBar()
+            updateMediaInfo()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             // YouTube is a single-page app: most navigation never fires onPageFinished.
+            if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
             view.evaluateJavascript(JS_INIT, null)
             if (fullMode) view.evaluateJavascript("$JS_FIT(true)", null)
             remember(url)
             updateAddressBar()
+            updateMediaInfo()
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -821,7 +894,10 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
             if (drm in request.resources && prefs.serviceOn(s)) request.grant(arrayOf(drm)) else request.deny()
         }
 
-        override fun onReceivedTitle(view: WebView, title: String?) = updateAddressBar()
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            updateAddressBar()
+            updateMediaInfo()
+        }
 
         // A link that opens a new tab: load it here (if it was a tap and isn't an ad); else drop it.
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
@@ -1080,6 +1156,15 @@ class CarScreen(ctx: Context, private val inCar: Boolean) : FrameLayout(ctx) {
 
         private const val JS_BLUR = "(function(){ var e = window.__atEl; if (e && e.blur) e.blur(); })()"
 
+        // Background play: when Android Auto shows another app (the map), the page must not learn
+        // it is hidden: YouTube's mobile site pauses hidden videos. Touches no DOM, so it is safe on
+        // a page that is still empty; runs again on every page.
+        private const val JS_KEEP_VISIBLE = "(function(){if(window.__atVisible)return;window.__atVisible=true;" +
+            "try{var P=Document.prototype,f=function(n,v){Object.defineProperty(P,n,{configurable:true,get:function(){return v;}});};" +
+            "f('hidden',false);f('visibilityState','visible');f('webkitHidden',false);f('webkitVisibilityState','visible');}catch(x){}" +
+            "var stop=function(e){e.stopImmediatePropagation();};" +
+            "window.addEventListener('visibilitychange',stop,true);window.addEventListener('webkitvisibilitychange',stop,true);})()"
+
         // The page's main video: the biggest <video> that has something loaded.
         // (Uses only __-prefixed names: it is pasted into functions whose parameters must not be shadowed.)
         private const val JS_MAIN_VIDEO = "var __vs=document.getElementsByTagName('video'),v=null,__best=-1;" +
@@ -1131,9 +1216,27 @@ class CarWebView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = 
 
     override fun onCheckIsTextEditor(): Boolean = false
 
+    /** Car: keep playing (and running the page at full speed) while Android Auto shows another app. */
+    var keepAwake = false
+
+    /** Car: window events go to the car log. */
+    var onLifecycle: ((String) -> Unit)? = null
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         // On the projected car display the window can report INVISIBLE while it is on screen,
-        // which would pause the video. Only a real GONE is passed on.
-        super.onWindowVisibilityChanged(if (visibility == View.GONE) View.GONE else View.VISIBLE)
+        // which would pause the video. In the car even GONE (another app in front) is ignored, so
+        // the sound plays on like a music app's; elsewhere a real GONE is passed on.
+        if (visibility != View.VISIBLE) onLifecycle?.invoke("web window visibility $visibility" + if (keepAwake) " (kept playing)" else "")
+        super.onWindowVisibilityChanged(if (visibility == View.GONE && !keepAwake) View.GONE else View.VISIBLE)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        onLifecycle?.invoke("web attached to the window")
+    }
+
+    override fun onDetachedFromWindow() {
+        onLifecycle?.invoke("web detached from the window")
+        super.onDetachedFromWindow()
     }
 }

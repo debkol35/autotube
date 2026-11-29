@@ -60,6 +60,18 @@
             </intent-filter>
         </service>
 
+        <!-- AutoTube's media session for Android Auto: its card in the side panel (title, play/pause)
+             while another app is in front, and the steering-wheel buttons. -->
+        <service
+            android:name=".MediaService"
+            android:exported="true"
+            android:label="@string/app_name"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

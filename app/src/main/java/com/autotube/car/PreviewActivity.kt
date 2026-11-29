@@ -1,6 +1,7 @@
 package com.autotube.car
 
 import android.app.Activity
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
@@ -11,10 +12,16 @@ import android.view.WindowManager
 class PreviewActivity : Activity() {
     private lateinit var screen: CarScreen
 
+    // Test builds: the "as_car" extra runs the preview like the car screen (plays on in the
+    // background, media session), so background play can be checked on an emulator.
+    private val asCar by lazy {
+        intent.getBooleanExtra("as_car", false) && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        screen = CarScreen(this, inCar = false)
+        screen = CarScreen(this, inCar = false, carLike = asCar)
         setContentView(screen)
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.let {
@@ -33,12 +40,12 @@ class PreviewActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        screen.pause()
+        if (!asCar) screen.pause()
     }
 
     override fun onResume() {
         super.onResume()
-        screen.resume()
+        if (!asCar) screen.resume()
     }
 
     override fun onDestroy() {

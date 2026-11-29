@@ -1,5 +1,6 @@
 package com.autotube.car
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Log
@@ -33,17 +34,32 @@ class YouTubeCarActivity : CarActivity() {
         val s = CarScreen(ContextThemeWrapper(this, R.style.CarTheme), inCar = true)
         setContentView(s)
         screen = s
+        // The media card's "Show the video": ask Android Auto to bring this screen back to the front.
+        CarMedia.showVideo = {
+            try {
+                startCarActivity(Intent(this, YouTubeCarActivity::class.java))
+            } catch (e: Throwable) {
+                CarLog.add(this, "show the video failed: $e")
+            }
+        }
         s.start()
     }
 
     override fun onStart() {
         super.onStart()
         CarLog.add(this, "car onStart")
+        screen?.carShown()
     }
 
     override fun onStop() {
         CarLog.add(this, "car onStop")
+        screen?.carHidden()
         super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        CarLog.add(this, "car brought back to the front")
     }
 
     override fun onConfigurationChanged(c: Configuration) {
@@ -63,6 +79,7 @@ class YouTubeCarActivity : CarActivity() {
     // sound playing, like a music app. Disconnecting the car destroys us and stops it.
     override fun onDestroy() {
         CarLog.add(this, "car onDestroy")
+        CarMedia.showVideo = null
         screen?.destroy()
         screen = null
         super.onDestroy()

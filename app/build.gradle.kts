@@ -20,8 +20,8 @@ android {
         applicationId = "com.autotube.car"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.3"
+        versionCode = 7
+        versionName = "2.4"
     }
 
     signingConfigs {
