@@ -88,11 +88,16 @@ Using it
   - Netflix is not offered: Netflix refuses to play in in-app browsers and blocks screen
     mirroring. If your car has an Android head unit, use the Netflix app on the head unit.
   - It remembers the last video and resumes there next time.
+  - Wide car screens (Android Auto shows a small map or music panel beside apps): tapping the map
+    makes the map big, and AutoTube moves into the side panel as a card, like a music app: the
+    sound keeps playing, with the title, play/pause and back / forward 10 seconds. Tap the card,
+    then "Show the video", to bring the picture back. Steering-wheel play/pause buttons work too.
+    Android Auto's own setting (Settings > Change layout) chooses which side the big panel is on.
 
 If something goes wrong in the car
   AutoTube keeps a small log of what Android Auto does with its screen (start, stop, size
-  changes, crashes). On the phone: AutoTube > Settings > "Share car log", and send it with your
-  problem report.
+  changes, hidden / shown and whether the video kept playing, crashes). On the phone:
+  AutoTube > Settings > "Share car log", and send it with your problem report.
 
 If AutoTube is missing from Android Auto
   - Open AutoTube on the phone: step 1 must show a green "Ready". If not, redo option A or B.
