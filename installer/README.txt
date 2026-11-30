@@ -92,7 +92,10 @@ Using it
     makes the map big, and AutoTube moves into the side panel as a card, like a music app: the
     sound keeps playing, with the title, play/pause and back / forward 10 seconds. Tap the card,
     then "Show the video", to bring the picture back. Steering-wheel play/pause buttons work too.
-    Android Auto's own setting (Settings > Change layout) chooses which side the big panel is on.
+    Video on the other side: an open app's panel sits next to Android Auto's icon bar, on the
+    driver's side. On the phone, Android Auto settings > Driver seat location > Left puts the
+    video on the left and the map on the right (right-hand-drive cars: the passenger side).
+    "Change layout" only arranges Android Auto's home screen.
 
 If something goes wrong in the car
   AutoTube keeps a small log of what Android Auto does with its screen (start, stop, size

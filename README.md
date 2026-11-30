@@ -118,19 +118,21 @@ Nothing. There are no accounts, analytics or trackers of our own, and the full s
 <details>
 <summary><b>How do I put the video on the other side of a wide car screen?</b></summary>
 
-Use Android Auto's own layout setting:
-- **Where:** in the car, Settings → **Change layout**; or on the phone, Android Auto settings → Change layout.
-- **What to pick:** "Media closer to the driver" puts the big panel (where AutoTube plays) on the far side from the driver. "Navigation closer to the driver" puts it on the driver's side.
+Android Auto puts an open app's big panel next to its own icon bar, on the driver's side. Apps can't move themselves, but you can tell Android Auto the driver sits on the other side:
+- **Where:** on the phone, Android Auto settings → Advanced → **Driver seat location**.
+- **Example:** in a right-hand-drive car, pick **Left**. The video then plays on the left (the passenger side), with the map on the right. Android Auto's icon bar moves to the left too.
+- **Home screen:** to keep the map big on the right of the home screen as well, also set **Change layout** to "Media closer to driver". Change layout only arranges the home screen, not an open app.
 
-For example, in a right-hand-drive car, "Media closer to the driver" moves the video to the left, the passenger side. Android Auto doesn't let apps move themselves.
+Tested on a 1920×720 head-unit layout in Android Auto's desktop head unit.
 </details>
 
 <details>
-<summary><b>AutoTube disappears when I touch the map</b></summary>
+<summary><b>What happens when I touch the map?</b></summary>
 
-On wide screens Android Auto shows a small map beside every app. Touching it opens Maps in the big panel, so Android Auto puts AutoTube in the background.
-- **It isn't a crash:** AutoTube stays open.
-- **To get back:** tap AutoTube's icon in Android Auto's app bar. It returns to the same video.
+On wide screens Android Auto shows a small map beside every app. Touching it opens Maps in the big panel.
+- **AutoTube 2.4 and newer:** AutoTube becomes a card in the side panel, like a music app. The sound keeps playing, with title, picture, play/pause and ±10 s. Android Auto only allows text, a picture and buttons in that card, never moving video.
+- **Getting the video back:** tap AutoTube's video icon in Android Auto's app bar, or tap the card, then "Show the video".
+- **Before 2.4:** AutoTube was simply hidden, and the sound stopped.
 </details>
 
 <details>
