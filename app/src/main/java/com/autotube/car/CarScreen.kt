@@ -275,7 +275,20 @@ class CarScreen(
                 val t = o.optDouble("t", 0.0)
                 val d = o.optDouble("d", -1.0)
                 setPlaying(!o.optBoolean("p", true))
-                if (carLike) CarMedia.setPosition(t, d)
+                if (carLike) {
+                    CarMedia.setPosition(t, d)
+                    // The page's own media info (YouTube Music: song, artist, album cover).
+                    val mt = o.optString("mt").trim()
+                    if (mt.isNotEmpty()) {
+                        pageMediaInfo = true
+                        val url = web.url.orEmpty()
+                        CarMedia.setInfo(
+                            mt, o.optString("ma").trim().ifEmpty { service.label },
+                            if (YouTubeLinks.isWatchPage(url)) YouTubeLinks.videoId(url) else null,
+                            o.optString("mi").takeIf { it.startsWith("https://") },
+                        )
+                    }
+                }
                 muteBtn.setImageResource(if (o.optBoolean("m")) R.drawable.ic_volume_off else R.drawable.ic_volume_up)
                 if (d > 0) {
                     seek.isEnabled = true
@@ -442,7 +455,23 @@ class CarScreen(
     }
 
     fun carShown() {
-        if (!destroyed) CarLog.add(context, "car shown, playing=$playing")
+        if (destroyed) return
+        CarLog.add(context, "car shown, playing=$playing")
+        // Android Auto gives the screen a fresh drawing surface. Something still (an album cover,
+        // a paused video) asks for no new frame, and the screen once stayed black: redraw it all.
+        main.post(redrawAll)
+        main.postDelayed(redrawAll, 400)
+        main.postDelayed(redrawAll, 1500)
+    }
+
+    private val redrawAll = Runnable {
+        if (destroyed) return@Runnable
+        fun walk(v: View) {
+            v.invalidate()
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(this)
+        requestLayout()
     }
 
     fun destroy() {
@@ -529,9 +558,13 @@ class CarScreen(
         fullPlayBtn.setImageResource(icon)
     }
 
-    /** Title, site and picture for the media card. */
+    /** The page publishes its own media info (see refreshMediaState), better than its title. */
+    private var pageMediaInfo = false
+
+    /** Title, site and picture for the media card, from the page title (until the page has its own). */
     private fun updateMediaInfo() {
         if (!carLike || destroyed) return
+        if (pageMediaInfo) return refreshMediaState()
         val url = web.url ?: return
         if (url == Service.START_URL) return
         val s = service
@@ -822,6 +855,7 @@ class CarScreen(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
+            pageMediaInfo = false
             pageIsWeb = Service.forUrl(url) == Service.WEB
             blocked.set(0)
             updateAddressBar()
@@ -1171,11 +1205,17 @@ class CarScreen(
             "for(var __i=0;__i<__vs.length;__i++){var __e=__vs[__i];if(!(__e.currentSrc||__e.src))continue;" +
             "var __r=__e.getBoundingClientRect(),__s=__r.width*__r.height;if(__s>__best){__best=__s;v=__e;}}"
 
-        /** {t: seconds, d: length (-1 = live), p: paused, m: muted} of the main video, or null. */
+        /**
+         * {t: seconds, d: length (-1 = live), p: paused, m: muted} of the main video, plus the page's
+         * own media info if it publishes one (mt: title, ma: artist, mi: biggest artwork), or null.
+         */
         private const val JS_MEDIA_STATE = "(function(){$JS_MAIN_VIDEO if(!v)return null;" +
             "var mp=document.getElementById('movie_player');" +
             "var m=v.muted||!!(mp&&mp.isMuted&&mp.isMuted());" +
-            "return {t:v.currentTime,d:isFinite(v.duration)?v.duration:-1,p:v.paused,m:m};})()"
+            "var md=navigator.mediaSession&&navigator.mediaSession.metadata,mi='';" +
+            "if(md&&md.artwork&&md.artwork.length)mi=md.artwork[md.artwork.length-1].src||'';" +
+            "return {t:v.currentTime,d:isFinite(v.duration)?v.duration:-1,p:v.paused,m:m," +
+            "mt:md&&md.title||'',ma:md&&md.artist||'',mi:mi};})()"
 
         /** seek (to seconds) / skip (by seconds) / mute (toggle) on the main video; YouTube via its player. */
         private const val JS_MEDIA_CMD = "(function(a,x){$JS_MAIN_VIDEO if(!v)return;" +

@@ -229,6 +229,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        // The car pop-up "AutoTube: tap to show the video" (from the side card's page) is a
+        // notification: Android 13+ shows it only if notifications are allowed. Asked once.
+        val ask = getPreferences(MODE_PRIVATE)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && prefs.noticeAccepted &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !ask.getBoolean("asked_notifications", false)
+        ) {
+            ask.edit().putBoolean("asked_notifications", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+        }
         // Keep the browser's ad block list fresh (weekly, in the background).
         if (prefs.adBlock && System.currentTimeMillis() - prefs.adBlockUpdated > 7L * 24 * 3600 * 1000) updateAdList(quiet = true)
     }
@@ -588,6 +598,7 @@ class MainActivity : Activity() {
         private const val REQ_LOC = 2
         private const val REQ_BG_LOC = 3
         private const val REQ_SHIZUKU = 4
+        private const val REQ_NOTIF = 5
         const val EXTRA_SETUP = "com.autotube.car.SETUP"
     }
 }

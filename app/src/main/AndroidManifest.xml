@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The car pop-up "tap to show the video" (Android Auto shows it as a car notification). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Driving lock: phone GPS speed decides when video must be hidden. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -61,11 +63,13 @@
         </service>
 
         <!-- AutoTube's media session for Android Auto: its card in the side panel (title, play/pause)
-             while another app is in front, and the steering-wheel buttons. -->
+             while another app is in front, the steering-wheel buttons, and an "AutoTube Sound" page.
+             Own name and icon, so it is told apart from the "AutoTube" video entry. -->
         <service
             android:name=".MediaService"
             android:exported="true"
-            android:label="@string/app_name"
+            android:icon="@mipmap/ic_sound"
+            android:label="@string/sound_label"
             tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="android.media.browse.MediaBrowserService" />

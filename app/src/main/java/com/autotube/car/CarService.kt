@@ -1,11 +1,8 @@
 package com.autotube.car
 
-import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.ContextThemeWrapper
 import com.google.android.apps.auto.sdk.CarActivity
@@ -18,8 +15,6 @@ class CarService : CarActivityService() {
 
 class YouTubeCarActivity : CarActivity() {
     private var screen: CarScreen? = null
-    private val main = Handler(Looper.getMainLooper())
-    private var shown = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -39,41 +34,18 @@ class YouTubeCarActivity : CarActivity() {
         val s = CarScreen(ContextThemeWrapper(this, R.style.CarTheme), inCar = true)
         setContentView(s)
         screen = s
-        // The media card's "Show the video": ask Android Auto to bring this screen back to the front.
-        // Android Auto knows projection apps by their service, so that is asked for first; if the
-        // screen isn't back after 1.5 s, the activity class is tried too. The car log says which worked.
-        CarMedia.showVideo = {
-            bringBack(
-                Intent(Intent.ACTION_MAIN)
-                    .addCategory("com.google.android.gms.car.category.CATEGORY_PROJECTION")
-                    .setComponent(ComponentName(this, CarService::class.java)),
-                "service",
-            )
-            main.postDelayed({
-                if (!shown) bringBack(Intent(this, YouTubeCarActivity::class.java), "activity")
-            }, 1500)
-        }
         s.start()
-    }
-
-    private fun bringBack(i: Intent, how: String) {
-        try {
-            startCarActivity(i)
-            CarLog.add(this, "show the video: asked Android Auto ($how)")
-        } catch (e: Throwable) {
-            CarLog.add(this, "show the video ($how) failed: $e")
-        }
     }
 
     override fun onStart() {
         super.onStart()
-        shown = true
+        CarMedia.setVideoInFront(true)
         CarLog.add(this, "car onStart")
         screen?.carShown()
     }
 
     override fun onStop() {
-        shown = false
+        CarMedia.setVideoInFront(false)
         CarLog.add(this, "car onStop")
         screen?.carHidden()
         super.onStop()
@@ -101,8 +73,6 @@ class YouTubeCarActivity : CarActivity() {
     // sound playing, like a music app. Disconnecting the car destroys us and stops it.
     override fun onDestroy() {
         CarLog.add(this, "car onDestroy")
-        CarMedia.showVideo = null
-        main.removeCallbacksAndMessages(null)
         screen?.destroy()
         screen = null
         super.onDestroy()
