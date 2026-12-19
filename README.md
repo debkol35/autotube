@@ -53,6 +53,10 @@ Android Auto doesn't let you watch videos, even when the car is parked and you'r
 
 <sub>Screenshots of AutoTube's car screen, taken in its preview on an Android emulator. Video: <i>Big Buck Bunny</i> © Blender Foundation, CC BY 3.0.</sub>
 
+**New in 2.6:** a "Your setup" checklist in the phone app, car screen settings (button bar left or right, bigger text, start in full screen) and a no-internet screen that reloads by itself.
+
+<img src="docs/screenshots/whats-new-2.6.png" alt="AutoTube 2.6: phone app setup checklist, car screen settings, button bar on the right and the no-internet screen">
+
 ## 🚀 Install in 2 minutes (no computer)
 
 1. **[Download the APK](https://github.com/debkol35/autotube/releases/latest/download/AutoTube.apk)** on your phone and install it (allow "install unknown apps" if asked).
