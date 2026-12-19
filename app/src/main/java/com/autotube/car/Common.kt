@@ -77,6 +77,30 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("webDesktop", false)
         set(v) = p.edit().putBoolean("webDesktop", v).apply()
 
+    /** Car screen: AutoTube's button bar on the right (next to Android Auto's own bar) instead of the left. */
+    var railRight: Boolean
+        get() = p.getBoolean("railRight", false)
+        set(v) = p.edit().putBoolean("railRight", v).apply()
+
+    /** Car screen: page text size in percent (100, 120 or 140). */
+    var textZoom: Int
+        get() = p.getInt("textZoom", 100)
+        set(v) = p.edit().putInt("textZoom", v).apply()
+
+    /** Car screen: a YouTube video that starts playing goes straight to full screen. */
+    var autoFull: Boolean
+        get() = p.getBoolean("autoFull", false)
+        set(v) = p.edit().putBoolean("autoFull", v).apply()
+
+    /** Newest version on GitHub ("2.7"), last checked at [updateChecked]; null = none newer / unknown. */
+    var latestVersion: String?
+        get() = p.getString("latestVersion", null)
+        set(v) = p.edit().putString("latestVersion", v).apply()
+
+    var updateChecked: Long
+        get() = p.getLong("updateChecked", 0)
+        set(v) = p.edit().putLong("updateChecked", v).apply()
+
     /** Browser bookmarks, shown on its start page: (title, url). */
     var bookmarks: List<Pair<String, String>>
         get() = try {

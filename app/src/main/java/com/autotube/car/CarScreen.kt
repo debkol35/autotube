@@ -141,9 +141,96 @@ class CarScreen(
     /** The service of the page on screen (decides home, search and user agent). */
     private val service get() = Service.forUrl(web.url ?: prefs.lastUrl)
 
+    private val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+    private var railOnRight = false
+    private val loadBar = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal)
+    private lateinit var errorCover: LinearLayout
+    private val errorTitle = TextView(ctx)
+    private val errorText = TextView(ctx)
+    private var failedUrl: String? = null
+    private var appliedTextZoom = -1
+
+    /** Video page that already went to full screen by itself (so leaving full screen sticks). */
+    private var autoFullUrl: String? = null
+
+    /** AutoTube's button bar on the left or the right of the page (phone setting). */
+    private fun placeRail(right: Boolean) {
+        railOnRight = right
+        row.removeAllViews()
+        if (right) row.addView(content, LinearLayout.LayoutParams(0, MATCH, 1f))
+        row.addView(rail, LinearLayout.LayoutParams(dp(76), MATCH))
+        if (!right) row.addView(content, LinearLayout.LayoutParams(0, MATCH, 1f))
+    }
+
+    private val net by lazy { context.getSystemService(android.net.ConnectivityManager::class.java) }
+
+    /** Internet came back while the "couldn't load" screen is up: try again by itself. */
+    private val netCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            main.postDelayed({ if (!destroyed && errorCover.visibility == VISIBLE) retryFailed() }, 1500)
+        }
+    }
+
+    private fun online(): Boolean = try {
+        net?.getNetworkCapabilities(net?.activeNetwork)
+            ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    } catch (e: Exception) { true }
+
+    private fun showLoadError(url: String?, description: String) {
+        if (destroyed) return
+        failedUrl = url
+        loadBar.visibility = GONE
+        setPlaying(false)
+        if (online()) {
+            errorTitle.text = "Couldn't open this page"
+            errorText.text = "$description\nCheck the address, or try again in a moment."
+        } else {
+            errorTitle.text = "No internet connection"
+            errorText.text = "AutoTube reloads by itself when the phone is back online."
+        }
+        errorCover.visibility = VISIBLE
+        errorCover.bringToFront()
+        if (inCar) CarLog.add(context, "page failed: $description")
+    }
+
+    private fun retryFailed() {
+        errorCover.visibility = GONE
+        val u = failedUrl ?: web.url
+        if (u == null || u.startsWith("chrome-error") || u.startsWith("data:")) load(prefs.lastUrl ?: YouTubeLinks.HOME) else load(u)
+    }
+
+    private fun buildErrorCover() = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setBackgroundColor(BG)
+        isClickable = true
+        setPadding(dp(32), dp(24), dp(32), dp(24))
+        addView(errorTitle.apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        })
+        addView(errorText.apply {
+            setTextColor(0xFFA0A6AA.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(22))
+        })
+        addView(TextView(context).apply {
+            text = "Try again"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(36), dp(16), dp(36), dp(16))
+            background = context.pressable(0xFF1F8F83.toInt(), ACCENT, 30)
+            setOnClickListener { retryFailed() }
+        }, LinearLayout.LayoutParams(WRAP, WRAP))
+    }
+
     init {
         setBackgroundColor(BG)
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         addView(row, LayoutParams(MATCH, MATCH))
 
         rail.apply {
@@ -151,8 +238,7 @@ class CarScreen(
             setBackgroundColor(RAIL)
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        row.addView(rail, LinearLayout.LayoutParams(dp(76), MATCH))
-        row.addView(content, LinearLayout.LayoutParams(0, MATCH, 1f))
+        placeRail(prefs.railRight)
 
         // The page, with the browser's address bar above it (shown only for web pages).
         webColumn.orientation = LinearLayout.VERTICAL
@@ -160,6 +246,20 @@ class CarScreen(
         buildAddressBar()
         webColumn.addView(addrBar, LinearLayout.LayoutParams(MATCH, dp(56)))
         webColumn.addView(web, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        // Loading: a thin bar along the top of the page while it loads.
+        loadBar.apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000)
+            visibility = GONE
+        }
+        content.addView(loadBar, LayoutParams(MATCH, dp(4), Gravity.TOP))
+
+        // A page that can't load (no internet, site down): a clear message and Try again, instead
+        // of the browser's error page. With no internet it also retries by itself when it's back.
+        errorCover = buildErrorCover().apply { visibility = GONE }
+        content.addView(errorCover, LayoutParams(MATCH, MATCH))
 
         // Full screen: the page shows only the video; a tap anywhere brings up the control bar.
         fullTouch.apply {
@@ -422,6 +522,7 @@ class CarScreen(
 
     fun start() {
         Bridge.attach(bridgeListener)
+        try { net?.registerDefaultNetworkCallback(netCallback) } catch (e: Exception) { Log.w(TAG, "network callback", e) }
         if (carLike) CarMedia.attach(context, mediaPlayer)
         guard.start()
         onDriveState(guard.state)
@@ -478,6 +579,7 @@ class CarScreen(
         if (destroyed) return
         destroyed = true
         if (carLike) CarMedia.detach(mediaPlayer)
+        try { net?.unregisterNetworkCallback(netCallback) } catch (e: Exception) { /* not registered */ }
         Bridge.detach(bridgeListener)
         guard.stop()
         keyboard.shutdown()
@@ -547,6 +649,13 @@ class CarScreen(
     private fun setPlaying(p: Boolean) {
         if (p != playing) {
             Log.d(TAG, "playing=$p")
+            val url = web.url
+            if (p && prefs.autoFull && !fullMode && customView == null && !locked &&
+                Service.forUrl(url) == Service.YOUTUBE && YouTubeLinks.isWatchPage(url) && url != autoFullUrl
+            ) {
+                autoFullUrl = url
+                main.post { if (!destroyed && !fullMode) setFull(true) }
+            }
             if (carLike) {
                 if (p) { updateMediaInfo(); main.removeCallbacks(mediaTick); main.postDelayed(mediaTick, 1000) }
                 CarMedia.setPlaying(p)
@@ -685,6 +794,8 @@ class CarScreen(
             onDriveState(guard.state)
             updateAppsButton()
             adBlockOn = prefs.adBlock
+            if (prefs.railRight != railOnRight) placeRail(prefs.railRight)
+            applyTextZoom()
             main.postDelayed(this, RECHECK_MS)
         }
     }
@@ -798,6 +909,19 @@ class CarScreen(
         w.addJavascriptInterface(JsApi(), "AutoTube")
         w.webViewClient = Client()
         w.webChromeClient = Chrome()
+        // The page's renderer stays "important" even while Android Auto shows another app, so
+        // Android is less likely to kill it (the sound plays on, and returning is instant).
+        try { w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) } catch (e: Exception) { }
+        appliedTextZoom = -1
+        applyTextZoom()
+    }
+
+    /** Page text size from the phone setting (100 / 120 / 140 %). */
+    private fun applyTextZoom() {
+        val z = prefs.textZoom.coerceIn(80, 200)
+        if (z == appliedTextZoom) return
+        appliedTextZoom = z
+        web.settings.textZoom = z
     }
 
     /** The WebView renderer can be killed under memory pressure; rebuild instead of crashing. */
@@ -855,6 +979,7 @@ class CarScreen(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
+            if (url != null && !url.startsWith("chrome-error")) errorCover.visibility = GONE
             pageMediaInfo = false
             pageIsWeb = Service.forUrl(url) == Service.WEB
             blocked.set(0)
@@ -890,6 +1015,12 @@ class CarScreen(
             updateMediaInfo()
         }
 
+        override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
+            // ERROR_UNKNOWN is mostly a load that was cancelled by the next one: not a failure.
+            if (!req.isForMainFrame || err.errorCode == ERROR_UNKNOWN) return
+            main.post { showLoadError(req.url.toString(), err.description?.toString() ?: "Error ${err.errorCode}") }
+        }
+
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             Log.w(TAG, "renderer gone, crashed=${detail.didCrash()}")
             if (inCar) CarLog.add(context, "web renderer gone, crashed=${detail.didCrash()}")
@@ -914,6 +1045,12 @@ class CarScreen(
 
         // Without this, a grey "play" placeholder flashes before every video.
         override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
+        override fun onProgressChanged(view: WebView, progress: Int) {
+            loadBar.progress = progress
+            loadBar.visibility = if (progress in 1..99 && errorCover.visibility != VISIBLE) VISIBLE else GONE
+            if (loadBar.visibility == VISIBLE) loadBar.bringToFront()
+        }
 
         // No dialogs can be shown on the car display: answer them quietly.
         override fun onJsAlert(v: WebView, url: String?, msg: String?, r: JsResult): Boolean { r.confirm(); return true }
@@ -1036,6 +1173,7 @@ class CarScreen(
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = 0xFF0F0F0F.toInt()
         private const val RAIL = 0xFF181A1B.toInt()
+        private const val ACCENT = 0xFF2BB3A3.toInt()
 
         // Hooks text boxes (to open our keyboard) and video play/pause; safe to run many times.
         private val JS_INIT = """

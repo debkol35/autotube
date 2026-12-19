@@ -33,6 +33,9 @@ Android Auto doesn't let you watch videos, even when the car is parked and you'r
 | 🍿 **Prime Video** | Optional. Sign in on the phone, watch on the car screen. |
 | ⌨️ **Car keyboard** | Big keys, search suggestions, @ and symbols for logins, passwords masked. |
 | 🚦 **Driving lock** | GPS-checked: the picture hides while moving, the sound keeps playing. |
+| 🎧 **Plays on behind the map** | Tap the map: AutoTube moves to the side card like a music app and keeps playing. |
+| 🛠️ **Your way** | Button bar left or right, bigger page text, start videos in full screen. |
+| 📶 **Handles bad signal** | Clear "no internet" screen that reloads by itself when the signal is back. |
 | 📱 **Phone-only install** | No root, no PC. Install the APK and tap one button. |
 
 ## 📸 Screenshots
@@ -112,7 +115,7 @@ Google doesn't allow video apps on Android Auto in the Play Store. AutoTube is d
 Nothing. There are no accounts, analytics or trackers of our own, and the full source code is here. AutoTube connects only to:
 - the sites you open;
 - Google's search-suggestion service, for keyboard suggestions;
-- GitHub, for the ad-block list.
+- GitHub, for the ad-block list and (about once a day, from the phone app) to see whether a newer AutoTube exists.
 </details>
 
 <details>
@@ -164,6 +167,10 @@ If AutoTube makes your waits in the car better, **star this repo** and share it 
 - **Fail-safe driving lock, on by default:** the picture shows only while the phone's GPS confirms the car is parked. It stays covered while moving, without location permission, with GPS off, or before the first GPS reading. The sound keeps playing. Passengers can switch it off in the phone app, after a warning.
 - **Optional ad skipping:** works like ReVanced and can be switched off in Settings.
 - Resumes the last video, and links sent from the phone wait until the car screen opens.
+- **Plays on behind other apps:** when you tap the map, AutoTube becomes the side card ("AutoTube Sound") and keeps playing, with title, picture, play/pause and ±10 s. The TV icon brings the video back. Steering-wheel play/pause works too.
+- **Car screen settings** (phone app → Car screen): button bar on the left or right, page text size (Normal / Large / Extra large), start videos in full screen. Changes reach the car screen within seconds.
+- **Reliable on the road:** a loading bar while pages load; a clear "No internet connection" / "Couldn't open this page" screen with Try again, which reloads by itself when the signal returns.
+- **Phone app:** a "Your setup" checklist (Android Auto setup, driving lock, app version) with one next-step button, and an update check that offers the newest APK from GitHub.
 - **Car log:** start/stop, size changes and crashes go to a small log. Users can send it from the phone app's "Share car log" button.
 
 ## How it gets onto the car screen

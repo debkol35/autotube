@@ -88,6 +88,11 @@ Using it
   - Netflix is not offered: Netflix refuses to play in in-app browsers and blocks screen
     mirroring. If your car has an Android head unit, use the Netflix app on the head unit.
   - It remembers the last video and resumes there next time.
+  - Car screen settings (AutoTube on the phone > Car screen): put AutoTube's buttons on the left
+    or the right, make page text larger, and start videos in full screen.
+  - No signal: the car screen says so and reloads by itself when the internet is back.
+  - Updates: AutoTube on the phone shows when a newer version is out and downloads it for you;
+    after installing it, do "Set up on this phone" once more.
   - Wide car screens (Android Auto shows a small map or music panel beside apps): tapping the map
     makes the map big, and AutoTube moves into the side panel as a card, like a music app: the
     sound keeps playing, with the title, play/pause and back / forward 10 seconds. Tap the card,
@@ -116,5 +121,6 @@ Privacy
   check). The sites (YouTube, Prime Video) and YouTube's search suggestions are loaded
   directly from those services, as in any browser.
   For ad blocking the app downloads the public StevenBlack hosts list from GitHub about once a week.
+  About once a day the phone app asks GitHub whether a newer AutoTube exists (nothing else is sent).
 
 No warranty. Use at your own risk.

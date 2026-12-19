@@ -26,7 +26,10 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** Phone screen: gets AutoTube onto the Android Auto launcher and holds its few settings. */
+/**
+ * Phone screen. Status first ("is everything ready, and what's the next step?"), then the few
+ * things people use often (send to car, car screen settings), then apps, then help.
+ */
 class MainActivity : Activity() {
 
     private val prefs by lazy { Prefs(this) }
@@ -35,12 +38,26 @@ class MainActivity : Activity() {
     }
     private val fg by lazy { if (night) Color.WHITE else 0xFF15191B.toInt() }
     private val muted by lazy { if (night) 0xFFA3AAAE.toInt() else 0xFF5C6469.toInt() }
+    private val cardBg by lazy { if (night) 0xFF1D2124.toInt() else 0xFFF1F4F5.toInt() }
+    private val neutral by lazy { if (night) 0xFF2C3236.toInt() else 0xFFDDE3E5.toInt() }
+    private val neutralPressed by lazy { if (night) 0xFF3B4247.toInt() else 0xFFC9D1D4.toInt() }
     private val good = 0xFF2BB3A3.toInt()
+    private val accent = 0xFF1F8F83.toInt()
     private val bad = 0xFFE5735A.toInt()
 
-    private lateinit var installStatus: TextView
+    // Status at a glance
+    private lateinit var statusSetup: StatusRow
+    private lateinit var statusLocation: StatusRow
+    private lateinit var statusUpdate: StatusRow
+    private lateinit var nextButton: Button
+    private var nextAction: () -> Unit = {}
+
+    // Setup (shown only while Android Auto would hide AutoTube)
+    private lateinit var setupCard: LinearLayout
     private lateinit var installDetail: TextView
-    private lateinit var installButton: Button
+    private lateinit var phoneHint: TextView
+    private lateinit var shizukuHint: TextView
+
     private lateinit var locationStatus: TextView
     private lateinit var locationButton: Button
     private lateinit var carStatus: TextView
@@ -51,10 +68,8 @@ class MainActivity : Activity() {
     private lateinit var adsSwitch: Switch
     private lateinit var lockSwitch: Switch
     private lateinit var adListStatus: TextView
+    private lateinit var updateButton: Button
     @Volatile private var adListUpdating = false
-    private lateinit var shizukuButton: Button
-    private lateinit var shizukuHint: TextView
-    private lateinit var phoneHint: TextView
     private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == REQ_SHIZUKU) runOnUiThread {
             if (result == PackageManager.PERMISSION_GRANTED) runShizukuInstall() else refresh()
@@ -63,72 +78,81 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = if (night) 0xFF111416.toInt() else Color.WHITE
+        window.navigationBarColor = if (night) 0xFF111416.toInt() else Color.WHITE
+        if (!night) {
+            // Dark status / navigation bar icons on the light page.
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(28), dp(18), dp(28))
+            setPadding(dp(16), dp(22), dp(16), dp(28))
+            setBackgroundColor(if (night) 0xFF111416.toInt() else Color.WHITE)
         }
-        setContentView(ScrollView(this).apply { addView(col); isFillViewport = true })
+        setContentView(ScrollView(this).apply {
+            addView(col)
+            isFillViewport = true
+            setBackgroundColor(if (night) 0xFF111416.toInt() else Color.WHITE)
+        })
 
-        col.addView(text("AutoTube", 30f, bold = true))
-        col.addView(text("YouTube on your Android Auto screen, when the car is parked", 16f, color = muted)
-            .apply { setPadding(0, dp(2), 0, dp(14)) })
+        // ---- Header
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(android.widget.ImageView(this@MainActivity).apply {
+                setImageResource(R.mipmap.ic_launcher)
+                contentDescription = null
+            }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { rightMargin = dp(12) })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text("AutoTube", 28f, bold = true))
+                addView(text("YouTube, Prime Video and the web on your Android Auto screen", 14f, color = muted))
+            })
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
-        // 1. Install record
-        col.addView(card("1 · Let Android Auto show it").apply {
-            installStatus = text("", 16f, bold = true)
-            addView(installStatus)
+        // ---- Status at a glance
+        col.addView(card("Your setup").apply {
+            statusSetup = StatusRow("Android Auto setup").also { addView(it.view) }
+            statusLocation = StatusRow("Driving lock").also { addView(it.view) }
+            statusUpdate = StatusRow("App version").also { addView(it.view) }
+            nextButton = button("") { nextAction() }
+            addView(nextButton)
+        })
+
+        // ---- Setup details (only while needed)
+        setupCard = card("Set up Android Auto").apply {
             addView(text("Android Auto only lists full-screen apps that its Play Store check accepts. AutoTube " +
                 "reinstalls itself through the phone's own installer with Play Store recorded: tap the " +
-                "button, then \"Update\". Do it again after every AutoTube update.\n" +
-                "Some phones refuse that request from an app. Then use Shizuku (free app, no computer, " +
-                "needs Wi-Fi for Wireless debugging) or the computer installer from the release zip.",
-                14f, color = muted).pad())
-            installButton = button("Set up on this phone") { directSetup() }
-            addView(installButton)
+                "button, then \"Update\". Needed again after every AutoTube update.", 14f, color = muted))
+            addView(button("Set up on this phone") { directSetup() })
             phoneHint = text("", 13f, color = muted).pad()
             addView(phoneHint)
-            shizukuButton = button("Set up with Shizuku", primary = false) { shizukuSetup() }
-            addView(shizukuButton)
+            addView(text("If this phone refuses the request from an app, use Shizuku (free app, no computer, " +
+                "needs Wi-Fi for Wireless debugging) or the computer installer from the release zip.",
+                13f, color = muted).pad())
+            addView(button("Set up with Shizuku", primary = false) { shizukuSetup() })
             shizukuHint = text("", 13f, color = muted).pad()
             addView(shizukuHint)
             installDetail = text("", 12f, color = muted).pad()
             addView(installDetail)
-        })
+        }
+        col.addView(setupCard)
 
-        // 2. Launcher
-        col.addView(card("2 · Switch it on in Android Auto").apply {
-            addView(text("Phone Settings → Connected devices → Android Auto → Customize launcher → " +
-                "turn on AutoTube. (The menu path differs a little between phones.)", 15f))
-            addView(text("Then on the car screen open the Android Auto app grid and tap AutoTube. " +
-                "If it's missing, force-stop Android Auto, reconnect, and check step 1.", 14f, color = muted).pad())
-            addView(button("Open Android Auto settings", primary = false) { openAndroidAuto() })
-        })
-
-        // 3. Driving lock
-        col.addView(card("3 · Driving lock").apply {
-            lockSwitch = Switch(this@MainActivity).apply {
-                text = "Hide video while the car moves"
-                setTextColor(fg)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                isChecked = prefs.driveLock
-                setOnCheckedChangeListener { sw, on -> if (on) { prefs.driveLock = true; refresh() } else confirmLockOff(sw) }
-            }
-            addView(lockSwitch, LinearLayout.LayoutParams(MATCH, WRAP))
-            addView(text("Uses the phone's GPS: video is shown only while the car is parked. While driving the " +
-                "picture is covered and the sound keeps playing; it comes back a few seconds after you stop. " +
-                "Without location, the picture stays covered. Passengers can turn this off.", 14f, color = muted).pad())
-            locationStatus = text("", 14f, bold = true).pad()
-            addView(locationStatus)
-            locationButton = button("Allow location") { askLocation() }
-            addView(locationButton)
-        })
-
-        // 4. Send to car
+        // ---- Send to the car
         col.addView(card("Send to the car").apply {
             sendBox = EditText(this@MainActivity).apply {
                 hint = "Paste a YouTube link or type a search"
                 setTextColor(fg)
                 setHintTextColor(muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply {
+                    setColor(if (night) 0xFF262B2E.toInt() else Color.WHITE)
+                    cornerRadius = dp(14).toFloat()
+                    setStroke(dp(1), if (night) 0xFF3B4247.toInt() else 0xFFCED6D9.toInt())
+                }
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                 imeOptions = EditorInfo.IME_ACTION_SEND
                 setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { send(); true } else false }
@@ -139,81 +163,88 @@ class MainActivity : Activity() {
             addView(pickButton)
             changeAppButton = button("", primary = false) { chooseApp() }
             addView(changeAppButton)
-            pickTip = text("", 14f, color = muted).pad()
+            pickTip = text("", 13f, color = muted).pad()
             addView(pickTip)
             carStatus = text("", 13f, color = muted).pad()
             addView(carStatus)
         })
 
-        // 5. Other services
-        col.addView(card("Prime Video (optional)").apply {
-            addView(text("Adds an Apps button on the car screen to switch between YouTube and Prime Video. " +
-                "Sign in here on the phone first. Prime Video protects its videos (DRM), so on some phones " +
-                "or cars it may refuse to play, play in lower quality, or show a black picture.\n" +
-                "Netflix isn't offered: Netflix refuses to play in in-app browsers. Use the Netflix app on " +
-                "the car's own Android head unit instead, if it has one.",
-                14f, color = muted))
-            for (s in listOf(Service.PRIME)) {
-                addView(Switch(this@MainActivity).apply {
-                    text = "Show ${s.label} on the car screen"
-                    setTextColor(fg)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    isChecked = prefs.serviceOn(s)
-                    setOnCheckedChangeListener { _, on -> prefs.setServiceOn(s, on) }
-                    setPadding(0, dp(10), 0, 0)
-                }, LinearLayout.LayoutParams(MATCH, WRAP))
-                addView(button("Sign in to ${s.label}", primary = false) { signIn(s) })
+        // ---- Car screen
+        col.addView(card("Car screen").apply {
+            lockSwitch = switch("Driving lock: hide video while the car moves", prefs.driveLock) { on ->
+                if (on) { prefs.driveLock = true; refresh() } else confirmLockOff()
             }
-            addView(button("Sign in to YouTube (optional, e.g. for Premium)", primary = false) { signIn(Service.YOUTUBE) })
-            addView(text("Google may refuse YouTube sign-in inside apps; YouTube works without signing in.",
-                12f, color = muted).pad())
+            addView(lockSwitch)
+            addView(text("Uses the phone's GPS: video shows only while the car is parked. While driving the " +
+                "picture is covered and the sound keeps playing. Passengers can turn this off.", 13f, color = muted).pad())
+            locationStatus = text("", 14f, bold = true).pad()
+            addView(locationStatus)
+            locationButton = button("Allow location") { askLocation() }
+            addView(locationButton)
+
+            divider()
+            adsSwitch = switch("Skip YouTube ads", prefs.skipAds) { prefs.skipAds = it }
+            addView(adsSwitch)
+            addView(text("Video ads are muted, fast-forwarded and skipped; ad cards are hidden.", 13f, color = muted).pad())
+            addView(switch("Start videos in full screen", prefs.autoFull) { prefs.autoFull = it })
+            addView(text("A YouTube video fills AutoTube's whole area as soon as it plays. Tap it for the controls.",
+                13f, color = muted).pad())
+
+            divider()
+            addView(label("Button bar side"))
+            addView(segmented(listOf("Left", "Right"), if (prefs.railRight) 1 else 0) { prefs.railRight = it == 1 })
+            addView(text("Right puts AutoTube's buttons next to Android Auto's own icon bar.", 13f, color = muted).pad())
+            addView(label("Page text size"))
+            val zooms = listOf(100, 120, 140)
+            addView(segmented(listOf("Normal", "Large", "Extra large"), zooms.indexOf(prefs.textZoom).coerceAtLeast(0)) {
+                prefs.textZoom = zooms[it]
+            })
+            addView(text("Changes apply on the car screen within a few seconds.", 13f, color = muted).pad())
         })
 
-        // 6. Web browser
-        col.addView(card("Web browser").apply {
-            addView(text("On the car screen, Apps → Browser opens any website: music, radio, videos, " +
-                "films. Tap the address bar (or the magnifier) to search or type an address; the star keeps " +
-                "a site on the start page.", 14f, color = muted))
-            addView(switch("Show the browser on the car screen", prefs.serviceOn(Service.WEB)) {
-                prefs.setServiceOn(Service.WEB, it)
-            }, LinearLayout.LayoutParams(MATCH, WRAP))
-            addView(switch("Block ads in the browser", prefs.adBlock) { prefs.adBlock = it; refresh() },
-                LinearLayout.LayoutParams(MATCH, WRAP))
-            addView(text("Blocks ad, tracker and pop-up sites (not on YouTube / Prime Video, which have their " +
-                "own handling).", 13f, color = muted).pad())
+        // ---- Apps on the car screen
+        col.addView(card("Apps on the car screen").apply {
+            addView(switch("Prime Video", prefs.serviceOn(Service.PRIME)) { prefs.setServiceOn(Service.PRIME, it) })
+            addView(text("Sign in here first. Prime Video protects its videos (DRM): some phones or cars refuse " +
+                "them or play lower quality. Netflix isn't offered (it refuses in-app browsers).", 13f, color = muted).pad())
+            addView(button("Sign in to Prime Video", primary = false) { signIn(Service.PRIME) })
+            divider()
+            addView(switch("Web browser", prefs.serviceOn(Service.WEB)) { prefs.setServiceOn(Service.WEB, it) })
+            addView(text("Apps → Browser opens any website: music, radio, videos, films.", 13f, color = muted).pad())
+            addView(switch("Block ads in the browser", prefs.adBlock) { prefs.adBlock = it; refresh() })
             adListStatus = text("", 13f, color = muted).pad()
             addView(adListStatus)
             addView(button("Update the ad block list", primary = false) { updateAdList(quiet = false) })
+            divider()
+            addView(button("Sign in to YouTube (optional, e.g. Premium)", primary = false) { signIn(Service.YOUTUBE) })
+            addView(text("YouTube works without signing in; Google may refuse sign-in inside apps.", 12f, color = muted).pad())
         })
 
-        // 7. Settings
-        col.addView(card("Settings").apply {
-            adsSwitch = Switch(this@MainActivity).apply {
-                text = "Skip YouTube ads on the car screen"
-                setTextColor(fg)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                isChecked = prefs.skipAds
-                setOnCheckedChangeListener { _, on -> prefs.skipAds = on }
-            }
-            addView(adsSwitch, LinearLayout.LayoutParams(MATCH, WRAP))
-            addView(text("Video ads are muted, fast-forwarded and skipped, and ad cards are hidden (like " +
-                "YouTube ReVanced). Turn off to see YouTube's ads as normal.", 14f, color = muted).pad())
-            addView(button("Share car log (for problem reports)", primary = false) { shareLog() })
-        })
-
-        // 6. Preview
-        col.addView(card("Try it on this phone").apply {
-            addView(text("Opens the same car screen here, sideways, so you can check it before driving.", 14f, color = muted))
-            addView(button("Open the car screen here", primary = false) {
+        // ---- Help
+        col.addView(card("Help").apply {
+            addView(text("In the car: open Android Auto's app grid and tap AutoTube (the TV icon). " +
+                "\"AutoTube Sound\" (headphones) is its music page and side card.", 14f, color = muted))
+            addView(button("Try the car screen on this phone", primary = false) {
                 startActivity(Intent(this@MainActivity, PreviewActivity::class.java))
             })
+            addView(button("Android Auto settings", primary = false) { openAndroidAuto() })
+            addView(button("Share car log (for problem reports)", primary = false) { shareLog() })
+            updateButton = button("Check for updates", primary = false) {
+                toast("Checking GitHub…")
+                Updates.check(this@MainActivity, force = true) {
+                    if (!isFinishing) {
+                        refresh()
+                        toast(Updates.available(this@MainActivity)?.let { "AutoTube $it is available" } ?: "You have the latest version")
+                    }
+                }
+            }
+            addView(updateButton)
         })
 
-        val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
-        col.addView(text("AutoTube $v · unofficial; not made by or affiliated with Google or YouTube. " +
-            "The car screen shows YouTube's mobile website.", 12f, color = muted).apply {
+        col.addView(text("AutoTube ${Updates.current(this)} · unofficial; not made by or affiliated with Google, " +
+            "YouTube, Amazon or Android Auto. Never watch video while driving.", 12f, color = muted).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
+            setPadding(dp(8), dp(12), dp(8), 0)
         })
 
         if (!prefs.noticeAccepted) showNotice()
@@ -239,8 +270,9 @@ class MainActivity : Activity() {
             ask.edit().putBoolean("asked_notifications", true).apply()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
         }
-        // Keep the browser's ad block list fresh (weekly, in the background).
+        // Keep the browser's ad block list fresh (weekly), and look for a newer AutoTube (daily).
         if (prefs.adBlock && System.currentTimeMillis() - prefs.adBlockUpdated > 7L * 24 * 3600 * 1000) updateAdList(quiet = true)
+        Updates.check(this) { if (!isFinishing) refresh() }
     }
 
     private fun updateAdList(quiet: Boolean) {
@@ -257,15 +289,6 @@ class MainActivity : Activity() {
                 if (!isFinishing) refresh()
             }
         }.start()
-    }
-
-    private fun switch(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
-        text = label
-        setTextColor(fg)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        isChecked = on
-        setOnCheckedChangeListener { _, v -> onChange(v) }
-        setPadding(0, dp(10), 0, 0)
     }
 
     private fun showNotice() {
@@ -287,18 +310,20 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** True while refresh() sets switches, so their listeners don't take it for the user. */
+    private var refreshing = false
+
     private fun refresh() {
+        refreshing = true
+        try { refreshViews() } finally { refreshing = false }
+    }
+
+    private fun refreshViews() {
+        // -- Android Auto setup
         val s = Installer.source(this)
-        if (s.ok) {
-            installStatus.text = "✓ Ready: Android Auto sees AutoTube as a Play Store app"
-            installStatus.setTextColor(good)
-            installButton.text = "Redo setup on this phone"
-            prefs.directSetupTried = false
-        } else {
-            installStatus.text = "✗ Not yet: Android Auto will hide AutoTube"
-            installStatus.setTextColor(bad)
-            installButton.text = "Set up on this phone"
-        }
+        if (s.ok) prefs.directSetupTried = false
+        statusSetup.set(s.ok, if (s.ok) "Done: Android Auto lists AutoTube" else "Needed: Android Auto hides AutoTube until it's done")
+        setupCard.visibility = if (s.ok) View.GONE else View.VISIBLE
         phoneHint.text = when {
             s.ok -> ""
             prefs.directSetupTried && s.initiator == Installer.SYSTEM_INSTALLER ->
@@ -316,30 +341,31 @@ class MainActivity : Activity() {
             ShizukuSetup.Step.READY -> "Shizuku is running: tap the button, then \"Update\" on the next screen."
         }
         installDetail.text = "Installer: ${s.installer ?: "unknown"}" +
-            (if (s.initiator != null) " · made by: ${s.initiator}" else "") +
-            when {
-                s.ok -> ""
-                s.initiator == Installer.SYSTEM_INSTALLER ->
-                    "\nThe installer didn't record Play Store. Try \"Set up on this phone\"; if it stays " +
-                        "like this, use Shizuku or the computer installer."
-                else -> "\nTap \"Set up on this phone\" above."
-            }
+            (if (s.initiator != null) " · made by: ${s.initiator}" else "")
 
+        // -- Driving lock / location
         val fine = DriveGuard.hasLocation(this)
         val always = DriveGuard.hasBackgroundLocation(this)
         lockSwitch.isChecked = prefs.driveLock
+        val lockOk: Boolean
         when {
             !prefs.driveLock -> {
-                locationStatus.text = "Driving lock is off: video also plays while the car moves (passengers only)"
+                lockOk = true
+                statusLocation.set(null, "Off: video also plays while moving (passengers only)")
+                locationStatus.text = "Driving lock is off: video also plays while the car moves"
                 locationStatus.setTextColor(bad)
                 locationButton.visibility = View.GONE
             }
             fine && always -> {
-                locationStatus.text = "✓ Location: allowed all the time"
+                lockOk = true
+                statusLocation.set(true, "On: video only while parked")
+                locationStatus.text = "✓ Location allowed all the time"
                 locationStatus.setTextColor(good)
                 locationButton.visibility = View.GONE
             }
             fine -> {
+                lockOk = false
+                statusLocation.set(false, "Needs location \"Allow all the time\"")
                 locationStatus.text = "Set location to \"Allow all the time\": on the car screen the phone counts " +
                     "AutoTube as in the background, and without it the picture stays covered"
                 locationStatus.setTextColor(bad)
@@ -347,13 +373,35 @@ class MainActivity : Activity() {
                 locationButton.visibility = View.VISIBLE
             }
             else -> {
-                locationStatus.text = "✗ Location not allowed: the car screen will keep the picture covered"
+                lockOk = false
+                statusLocation.set(false, "Needs location: the picture stays covered without it")
+                locationStatus.text = "✗ Location not allowed: the car screen keeps the picture covered"
                 locationStatus.setTextColor(bad)
                 locationButton.text = "Allow location"
                 locationButton.visibility = View.VISIBLE
             }
         }
 
+        // -- Version
+        val newer = Updates.available(this)
+        statusUpdate.set(if (newer == null) true else false,
+            if (newer == null) "${Updates.current(this)}, up to date" else "AutoTube $newer is available (you have ${Updates.current(this)})")
+        updateButton.text = if (newer == null) "Check for updates" else "Download AutoTube $newer"
+        updateButton.setOnClickListener {
+            if (Updates.available(this) != null) openUrl(Updates.APK) else Updates.check(this, force = true) {
+                if (!isFinishing) { refresh(); toast(Updates.available(this)?.let { v -> "AutoTube $v is available" } ?: "You have the latest version") }
+            }
+        }
+
+        // -- The one next step
+        when {
+            !s.ok -> { nextButton.text = "Set up Android Auto"; nextAction = { directSetup() }; nextButton.visibility = View.VISIBLE }
+            !lockOk -> { nextButton.text = locationButton.text; nextAction = { askLocation() }; nextButton.visibility = View.VISIBLE }
+            newer != null -> { nextButton.text = "Download AutoTube $newer"; nextAction = { openUrl(Updates.APK) }; nextButton.visibility = View.VISIBLE }
+            else -> { nextButton.text = "All set: open Android Auto settings"; nextAction = { openAndroidAuto() }; nextButton.visibility = View.VISIBLE }
+        }
+
+        // -- Send to car
         val apps = YouTubeApp.all(this)
         val yt = YouTubeApp.find(this)
         if (yt != null) {
@@ -369,6 +417,8 @@ class MainActivity : Activity() {
         changeAppButton.text = "Use a different app (${apps.size} installed)"
         changeAppButton.visibility = if (apps.size > 1) View.VISIBLE else View.GONE
         adsSwitch.isChecked = prefs.skipAds
+        carStatus.text = if (Bridge.carScreenOpen) "Car screen is open: links play right away"
+        else "Car screen is closed: a sent link waits and plays when you open AutoTube in the car"
 
         adListStatus.text = when {
             !prefs.adBlock -> "Ad blocking is off."
@@ -378,8 +428,6 @@ class MainActivity : Activity() {
                 java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(prefs.adBlockUpdated)) +
                 (if (AdBlock.size > 1000) " · %,d sites".format(AdBlock.size) else "")
         }
-        carStatus.text = if (Bridge.carScreenOpen) "Car screen is open: links play right away"
-        else "Car screen is closed: a sent link waits and plays when you open AutoTube in the car"
     }
 
     // ---------------------------------------------------------------- actions
@@ -445,7 +493,15 @@ class MainActivity : Activity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
         } catch (e: Exception) {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
+            openUrl("https://play.google.com/store/apps/details?id=$pkg")
+        }
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            toast("No browser found to open $url")
         }
     }
 
@@ -454,9 +510,8 @@ class MainActivity : Activity() {
     }
 
     private fun shareLog() {
-        val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
         val log = CarLog.read(this).ifBlank { "No car events recorded yet.\n" }
-        val text = "AutoTube $v car log (${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE})\n\n" +
+        val text = "AutoTube ${Updates.current(this)} car log (${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE})\n\n" +
             log.takeLast(60_000)
         startActivity(Intent.createChooser(
             Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share car log"))
@@ -504,15 +559,15 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    private fun confirmLockOff(sw: android.widget.CompoundButton) {
+    private fun confirmLockOff() {
         AlertDialog.Builder(this)
             .setTitle("Turn off the driving lock?")
             .setMessage("Video will also show while the car is moving. Only for passengers: the driver must " +
                 "never watch video while driving, and in many places a screen visible to the driver must " +
                 "not show video at all. You are responsible for following your local laws.")
             .setPositiveButton("Turn off") { _, _ -> prefs.driveLock = false; refresh() }
-            .setNegativeButton("Keep on") { _, _ -> sw.isChecked = true }
-            .setOnCancelListener { sw.isChecked = true }
+            .setNegativeButton("Keep on") { _, _ -> refresh() }
+            .setOnCancelListener { refresh() }
             .show()
     }
 
@@ -554,6 +609,38 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- view helpers
 
+    /** One line of "Your setup": a round ✓ / ! badge, a title and a short state. */
+    private inner class StatusRow(title: String) {
+        private val badge = TextView(this@MainActivity).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val detail = text("", 13f, color = muted)
+        val view = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+            addView(badge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(12) })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(title, 15f, bold = true))
+                addView(detail)
+            }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }
+
+        /** ok = true (green ✓), false (orange !), null (grey –). */
+        fun set(ok: Boolean?, state: String) {
+            badge.text = when (ok) { true -> "✓"; false -> "!"; null -> "–" }
+            badge.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(when (ok) { true -> good; false -> bad; null -> muted })
+            }
+            detail.text = state
+        }
+    }
+
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     private fun text(s: String, sp: Float, bold: Boolean = false, color: Int = fg) = TextView(this).apply {
@@ -564,17 +651,60 @@ class MainActivity : Activity() {
         setLineSpacing(0f, 1.15f)
     }
 
-    private fun TextView.pad() = apply { setPadding(0, dp(6), 0, dp(4)) }
+    private fun label(s: String) = text(s, 15f, bold = true).apply { setPadding(0, dp(10), 0, 0) }
+
+    private fun TextView.pad() = apply { setPadding(0, dp(4), 0, dp(4)) }
+
+    private fun LinearLayout.divider() = addView(View(this@MainActivity).apply {
+        setBackgroundColor(if (night) 0xFF2C3236.toInt() else 0xFFDDE3E5.toInt())
+    }, LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(0, dp(12), 0, dp(6)) })
 
     private fun card(title: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = GradientDrawable().apply {
-            setColor(if (night) 0xFF1D2124.toInt() else 0xFFF1F4F5.toInt())
-            cornerRadius = dp(18).toFloat()
-        }
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+        background = GradientDrawable().apply { setColor(cardBg); cornerRadius = dp(20).toFloat() }
         layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(6), 0, dp(8)) }
         addView(text(title, 18f, bold = true).apply { setPadding(0, 0, 0, dp(6)) })
+    }
+
+    private fun switch(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
+        text = label
+        setTextColor(fg)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        isChecked = on
+        setOnCheckedChangeListener { _, v -> if (!refreshing) onChange(v) }
+        setPadding(0, dp(8), 0, 0)
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+    }
+
+    /** A row of equal buttons, one selected (like a segmented control). */
+    private fun segmented(options: List<String>, selected: Int, onPick: (Int) -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(MATCH, dp(46)).apply { topMargin = dp(8) }
+        }
+        val views = options.map { o ->
+            TextView(this).apply {
+                text = o
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                isClickable = true
+            }
+        }
+        fun paint(sel: Int) = views.forEachIndexed { i, v ->
+            val on = i == sel
+            v.background = pressable(if (on) accent else neutral, if (on) good else neutralPressed, 12)
+            v.setTextColor(if (on) Color.WHITE else fg)
+            v.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+        views.forEachIndexed { i, v ->
+            v.setOnClickListener { paint(i); onPick(i) }
+            row.addView(v, LinearLayout.LayoutParams(0, MATCH, 1f).apply {
+                if (i > 0) leftMargin = dp(6)
+            })
+        }
+        paint(selected)
+        return row
     }
 
     private fun button(label: String, primary: Boolean = true, onClick: () -> Unit) = Button(this).apply {
@@ -582,11 +712,8 @@ class MainActivity : Activity() {
         isAllCaps = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         setTextColor(if (primary) Color.WHITE else fg)
-        background = pressable(
-            if (primary) 0xFF1F8F83.toInt() else if (night) 0xFF2C3236.toInt() else 0xFFDDE3E5.toInt(),
-            if (primary) 0xFF2BB3A3.toInt() else if (night) 0xFF3B4247.toInt() else 0xFFC9D1D4.toInt(),
-            14,
-        )
+        if (primary) typeface = Typeface.DEFAULT_BOLD
+        background = pressable(if (primary) accent else neutral, if (primary) good else neutralPressed, 14)
         stateListAnimator = null
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(MATCH, dp(50)).apply { setMargins(0, dp(8), 0, 0) }
