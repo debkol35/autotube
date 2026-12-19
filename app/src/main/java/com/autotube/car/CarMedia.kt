@@ -45,7 +45,9 @@ object CarMedia {
     private const val TAG = "CarMedia"
     private const val ACT_BACK = "autotube.back10"
     private const val ACT_FORWARD = "autotube.forward10"
+    private const val ACT_SHOW = "autotube.show"
     const val NOW_PLAYING_ID = "autotube:now-playing"
+    const val SHOW_ID = "autotube:show-video"
     private const val POPUP_CHANNEL = "car_popup"
     private const val POPUP_ID = 41
 
@@ -88,6 +90,7 @@ object CarMedia {
         player = p
         session(ctx).isActive = true
         publish()
+        refreshList()
     }
 
     /** The car screen closed (car disconnected): nothing can play any more. */
@@ -97,6 +100,12 @@ object CarMedia {
         playing = false
         publish()
         session?.isActive = false
+        refreshList()
+    }
+
+    /** Android Auto keeps the Sound page's list it fetched once: ask it to fetch again. */
+    private fun refreshList() {
+        main.post { MediaService.instance?.notifyChildrenChanged(MediaService.ROOT) }
     }
 
     fun setPlaying(p: Boolean) {
@@ -129,15 +138,19 @@ object CarMedia {
             if (key != null) loadArt(key)
         }
         publishMetadata()
+        refreshList()
     }
 
     /** The one item of Android Auto's "AutoTube Sound" page: what is playing (tap = play). */
     fun browseItems(): MutableList<MediaBrowser.MediaItem> {
         val open = player != null
         val d = MediaDescription.Builder()
-            .setMediaId(NOW_PLAYING_ID)
-            .setTitle(if (open) title.ifEmpty { "AutoTube" } else "Start AutoTube first")
-            .setSubtitle(if (open) source else "Tap the AutoTube icon in the app list to open the video")
+            .setMediaId(if (open) SHOW_ID else NOW_PLAYING_ID)
+            .setTitle(if (open) "Show the video" else "Start AutoTube first")
+            .setSubtitle(
+                if (open) "Now playing: " + title.ifEmpty { "AutoTube" }
+                else "Tap the AutoTube icon (TV) in the app list to open the video",
+            )
             .build()
         return mutableListOf(MediaBrowser.MediaItem(d, MediaBrowser.MediaItem.FLAG_PLAYABLE))
     }
@@ -169,24 +182,40 @@ object CarMedia {
                     .apply { description = "On the car screen: tap to show AutoTube's video again" },
             )
         }
-        val car = CarNotificationExtender.Builder()
-            .setTitle(title.ifEmpty { "AutoTube" })
-            .setSubtitle("Tap to show the video")
-            .setActionIntent(Intent().setComponent(ComponentName(c, CarService::class.java)))
-            .setActionIconResId(R.drawable.ic_fit)
-            .setShouldShowAsHeadsUp(true)
-        art?.let { car.setThumbnail(it) }
-        val n = NotificationCompat.Builder(c, POPUP_CHANNEL)
-            .setSmallIcon(R.drawable.ic_play)
-            .setContentTitle("AutoTube")
-            .setContentText("On the car screen: tap to show the video")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setOnlyAlertOnce(true)
-            .setTimeoutAfter(60_000)
-            .extend(car.build())
-            .build()
-        nm.notify(POPUP_ID, n)
-        log("car pop-up shown: tap to show the video")
+        // A car pop-up must never take the app down: Android Auto's builder throws on anything it
+        // doesn't like (e.g. a heads-up without a picture).
+        try {
+            val car = CarNotificationExtender.Builder()
+                .setTitle(title.ifEmpty { "AutoTube" })
+                .setSubtitle("Tap to show the video")
+                .setActionIntent(Intent().setComponent(ComponentName(c, CarService::class.java)))
+                .setActionIconResId(R.drawable.ic_fit)
+                .setShouldShowAsHeadsUp(true)
+                .setThumbnail(art ?: appIcon(c)) // required for a heads-up pop-up
+            val n = NotificationCompat.Builder(c, POPUP_CHANNEL)
+                .setSmallIcon(R.drawable.ic_play)
+                .setContentTitle("AutoTube")
+                .setContentText("On the car screen: tap to show the video")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOnlyAlertOnce(true)
+                .setTimeoutAfter(60_000)
+                .extend(car.build())
+                .build()
+            nm.notify(POPUP_ID, n)
+            log("car pop-up shown: tap to show the video")
+        } catch (e: Throwable) {
+            log("car pop-up failed: $e")
+        }
+    }
+
+    /** AutoTube's icon as a picture (the pop-up's fallback thumbnail). */
+    private fun appIcon(c: Context): Bitmap {
+        val size = 192
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val d = c.packageManager.getApplicationIcon(c.packageName)
+        d.setBounds(0, 0, size, size)
+        d.draw(android.graphics.Canvas(bmp))
+        return bmp
     }
 
     private fun cancelPopup() {
@@ -231,6 +260,8 @@ object CarMedia {
             b.setActions(actions)
             b.addCustomAction(PlaybackState.CustomAction.Builder(ACT_BACK, "Back 10 seconds", R.drawable.ic_rewind).build())
             b.addCustomAction(PlaybackState.CustomAction.Builder(ACT_FORWARD, "Forward 10 seconds", R.drawable.ic_forward).build())
+            // On the Sound page: shows the car pop-up, whose tap brings the video screen back.
+            b.addCustomAction(PlaybackState.CustomAction.Builder(ACT_SHOW, "Show the video", R.drawable.ic_fit).build())
         }
         s.setPlaybackState(b.build())
     }
@@ -249,11 +280,20 @@ object CarMedia {
         override fun onSeekTo(pos: Long) { player?.seekTo(pos / 1000.0) }
         override fun onFastForward() { player?.skip(10.0) }
         override fun onRewind() { player?.skip(-10.0) }
-        override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) { onPlay() }
+        override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+            if (mediaId == SHOW_ID && player != null) {
+                // "Show the video" on the Sound page: Android Auto won't let AutoTube come forward
+                // by itself, so offer the car pop-up, whose tap asks Android Auto to open it.
+                log("Show the video tapped on the Sound page")
+                showPopup()
+                if (!playing) player?.play()
+            } else onPlay()
+        }
         override fun onCustomAction(action: String, extras: Bundle?) {
             when (action) {
                 ACT_BACK -> player?.skip(-10.0)
                 ACT_FORWARD -> player?.skip(10.0)
+                ACT_SHOW -> if (player != null) { log("Show the video button on the Sound page"); showPopup() }
             }
         }
     }
@@ -303,6 +343,12 @@ class MediaService : MediaBrowserService() {
     override fun onCreate() {
         super.onCreate()
         sessionToken = CarMedia.session(this).sessionToken
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
     }
 
     override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot? {
@@ -318,11 +364,13 @@ class MediaService : MediaBrowserService() {
         val caller = currentBrowserInfo.packageName
         Log.i(TAG, "list $parentId asked by $caller")
         result.sendResult(if (parentId == ROOT) CarMedia.browseItems() else mutableListOf())
-        if (parentId == ROOT && caller == "com.google.android.projection.gearhead") CarMedia.onSoundPageOpened()
     }
 
-    private companion object {
+    companion object {
         const val ROOT = "root"
-        const val TAG = "MediaService"
+        private const val TAG = "MediaService"
+
+        /** The running service (Android Auto is connected to it), for list refreshes. */
+        @Volatile var instance: MediaService? = null
     }
 }

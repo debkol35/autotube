@@ -171,7 +171,7 @@ If AutoTube makes your waits in the car better, **star this repo** and share it 
 - **Fail-safe driving lock, on by default:** the picture shows only while the phone's GPS confirms the car is parked. It stays covered while moving, without location permission, with GPS off, or before the first GPS reading. The sound keeps playing. Passengers can switch it off in the phone app, after a warning.
 - **Optional ad skipping:** works like ReVanced and can be switched off in Settings.
 - Resumes the last video, and links sent from the phone wait until the car screen opens.
-- **Plays on behind other apps:** when you tap the map, AutoTube becomes the side card ("AutoTube Sound") and keeps playing, with title, picture, play/pause and ±10 s. The TV icon brings the video back. Steering-wheel play/pause works too.
+- **Plays on behind other apps:** when you tap the map, AutoTube becomes the side card ("AutoTube Sound") and keeps playing, with title, picture, play/pause and ±10 s. The TV icon brings the video back; so does the **Show the video** button on the AutoTube Sound page (it shows a car pop-up: tap it). Steering-wheel play/pause works too.
 - **Car screen settings** (phone app → Car screen): button bar on the left or right, page text size (Normal / Large / Extra large), start videos in full screen. Changes reach the car screen within seconds.
 - **Reliable on the road:** a loading bar while pages load; a clear "No internet connection" / "Couldn't open this page" screen with Try again, which reloads by itself when the signal returns.
 - **Phone app:** a "Your setup" checklist (Android Auto setup, driving lock, app version) with one next-step button, and an update check that offers the newest APK from GitHub.
