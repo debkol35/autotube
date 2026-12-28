@@ -148,6 +148,38 @@ class CarScreen(
     private val errorTitle = TextView(ctx)
     private val errorText = TextView(ctx)
     private var failedUrl: String? = null
+
+    /**
+     * Address typed without http(s)://, while it loads: https is tried first, plain http if the site
+     * refuses or ignores that (like other browsers). Never after a certificate error, which can mean
+     * somebody in between, and never for links: those say http or https themselves.
+     */
+    private var typedAddress: Uri? = null
+    private val typedTimeout = Runnable { typedAddress?.let { loadPlain(it) } }
+
+    private fun loadPlain(https: Uri) {
+        if (!destroyed) load(https.buildUpon().scheme("http").build().toString()) // (also ends typedAddress)
+    }
+
+    private fun endTyped() {
+        typedAddress = null
+        main.removeCallbacks(typedTimeout)
+    }
+
+    // A site's yes/no question ("Delete this?"), shown on the car screen instead of answered for you.
+    private val askPanel = LinearLayout(ctx)
+    private val askTitle = TextView(ctx)
+    private val askText = TextView(ctx)
+    private var askResult: JsResult? = null
+    private val askTimeout = Runnable { answerAsk(false) }
+
+    /** Known only to AutoTube's own scripts, so other pages and frames can't call [JsApi]. */
+    private val jsKey = java.util.UUID.randomUUID().toString()
+    private val startKey = java.util.UUID.randomUUID().toString()
+    private val jsInit = JS_INIT.replace("__KEY__", jsKey)
+
+    /** The location service that keeps GPS at full rate in the car was asked for (see LockService). */
+    private var gpsServiceOn = false
     private var appliedTextZoom = -1
 
     /** Video page that already went to full screen by itself (so leaving full screen sticks). */
@@ -181,15 +213,15 @@ class CarScreen(
         failedUrl = url
         loadBar.visibility = GONE
         setPlaying(false)
-        if (online()) {
+        if (fullMode) applyFull(false) // there is no video now; bring the buttons back
+        if (online() && "INTERNET_DISCONNECTED" !in description) {
             errorTitle.text = "Couldn't open this page"
             errorText.text = "$description\nCheck the address, or try again in a moment."
         } else {
             errorTitle.text = "No internet connection"
             errorText.text = "AutoTube reloads by itself when the phone is back online."
         }
-        errorCover.visibility = VISIBLE
-        errorCover.bringToFront()
+        errorCover.visibility = VISIBLE // covers the page only: Apps and the keyboard open above it
         if (inCar) CarLog.add(context, "page failed: $description")
     }
 
@@ -285,6 +317,9 @@ class CarScreen(
 
         keyboard = CarKeyboard(ctx, ::onKeyboardDone, ::closeKeyboard).apply { visibility = GONE }
         content.addView(keyboard, LayoutParams(MATCH, MATCH))
+
+        buildAskPanel()
+        content.addView(askPanel, LayoutParams(MATCH, MATCH))
 
         driveCover = buildDriveCover().apply { visibility = GONE }
         content.addView(driveCover, LayoutParams(MATCH, MATCH))
@@ -466,7 +501,8 @@ class CarScreen(
         addrBar.visibility = if (isWeb && !fullMode) VISIBLE else GONE
         if (!isWeb) return
         addrText.text = if (url == null || url == Service.START_URL) "Search or type a web address"
-        else url.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+        else if (url.startsWith("http://")) "Not secure · " + url.removePrefix("http://").removePrefix("www.")
+        else url.removePrefix("https://").removePrefix("www.")
         shieldText.text = if (adBlockOn) blocked.get().toString() else "off"
         desktopBtn.alpha = if (prefs.webDesktop) 1f else 0.45f
         starBtn.setImageResource(if (prefs.bookmarks.any { it.second == url }) R.drawable.ic_star else R.drawable.ic_star_border)
@@ -496,7 +532,7 @@ class CarScreen(
         val tiles = StringBuilder()
         prefs.bookmarks.forEach { (title, url) ->
             tiles.append("<div class='t'><a href='${esc(url)}'><b>${esc(title.take(1).uppercase())}</b>${esc(title.take(40))}</a>" +
-                "<span class='x' onclick=\"AutoTube.removeBookmark(${esc(JSONObject.quote(url))})\">×</span></div>")
+                "<span class='x' onclick=\"AutoTube.removeBookmark('$startKey',${esc(JSONObject.quote(url))})\">×</span></div>")
         }
         DEFAULT_SITES.forEach { (title, url) ->
             tiles.append("<div class='t'><a href='${esc(url)}'><b>${esc(title.take(1))}</b>${esc(title)}</a></div>")
@@ -513,7 +549,7 @@ class CarScreen(
               justify-content:center;font-size:28px}
             .x{position:absolute;top:4px;right:10px;font-size:26px;color:#9aa0a4;padding:4px 8px}
             </style></head><body>
-            <div class='s' onclick='AutoTube.openAddress()'>🔍&nbsp; Search or type a web address</div>
+            <div class='s' onclick="AutoTube.openAddress('$startKey')">🔍&nbsp; Search or type a web address</div>
             <div class='g'>$tiles</div></body></html>"""
         web.loadDataWithBaseURL(Service.START_URL, html, "text/html", "utf-8", Service.START_URL)
     }
@@ -524,7 +560,7 @@ class CarScreen(
         Bridge.attach(bridgeListener)
         try { net?.registerDefaultNetworkCallback(netCallback) } catch (e: Exception) { Log.w(TAG, "network callback", e) }
         if (carLike) CarMedia.attach(context, mediaPlayer)
-        guard.start()
+        updateGuard()
         onDriveState(guard.state)
         main.postDelayed(recheck, RECHECK_MS)
         val pending = prefs.takePending()
@@ -532,7 +568,7 @@ class CarScreen(
         val url = when {
             pending != null -> pending
             last != null && YouTubeLinks.isWatchPage(last) && prefs.lastTime > 10 ->
-                YouTubeLinks.watch(YouTubeLinks.videoId(last)!!, "${prefs.lastTime}s")
+                YouTubeLinks.resumeAt(last, prefs.lastTime)
             last != null -> last
             else -> YouTubeLinks.HOME
         }
@@ -577,11 +613,13 @@ class CarScreen(
 
     fun destroy() {
         if (destroyed) return
+        answerAsk(false)
         destroyed = true
         if (carLike) CarMedia.detach(mediaPlayer)
         try { net?.unregisterNetworkCallback(netCallback) } catch (e: Exception) { /* not registered */ }
         Bridge.detach(bridgeListener)
         guard.stop()
+        if (gpsServiceOn) LockService.stop(context)
         keyboard.shutdown()
         main.removeCallbacksAndMessages(null)
         exitFullscreen()
@@ -599,6 +637,7 @@ class CarScreen(
     /** @return true if Back was used up here (keyboard, apps, fullscreen, page history). */
     fun handleBack(): Boolean {
         when {
+            askResult != null -> answerAsk(false)
             keyboard.visibility == VISIBLE -> closeKeyboard()
             appsPanel.visibility == VISIBLE -> appsPanel.visibility = GONE
             customView != null -> exitFullscreen()
@@ -621,6 +660,8 @@ class CarScreen(
 
     /** Loads [url] with the user agent its site needs (desktop for Prime Video, browser's choice for web). */
     private fun load(url: String) {
+        answerAsk(false)
+        endTyped()
         pageIsWeb = Service.forUrl(url) == Service.WEB
         setPlaying(false) // the new page reports its own video state
         if (url == Service.START_URL) return showStartPage()
@@ -771,7 +812,12 @@ class CarScreen(
             if (text.isBlank()) return
             val s = service
             // Browser: a web address opens directly; anything else is a Google search.
-            load(if (s == Service.WEB) Service.webAddress(text) ?: s.search(text) else s.search(text))
+            val address = if (s == Service.WEB) Service.webAddress(text) else null
+            load(address ?: s.search(text))
+            if (address != null && "://" !in text) {
+                typedAddress = Uri.parse(address)
+                main.postDelayed(typedTimeout, 10_000)
+            }
         } else {
             web.evaluateJavascript("$JS_SET_INPUT(${JSONObject.quote(text)})", null)
         }
@@ -790,7 +836,7 @@ class CarScreen(
     private val recheck: Runnable = object : Runnable {
         override fun run() {
             if (destroyed) return
-            if (guard.state == DriveGuard.State.NO_PERMISSION && DriveGuard.hasLocation(context)) guard.start()
+            updateGuard()
             onDriveState(guard.state)
             updateAppsButton()
             adBlockOn = prefs.adBlock
@@ -800,12 +846,23 @@ class CarScreen(
         }
     }
 
+    /** GPS runs only while the driving lock is on (and stops when it's turned off on the phone). */
+    private fun updateGuard() {
+        val on = prefs.driveLock
+        if (on && !guard.running) guard.start() else if (!on && guard.running) guard.stop()
+        val service = on && carLike && guard.running && DriveGuard.hasBackgroundLocation(context)
+        if (service == gpsServiceOn) return
+        gpsServiceOn = service
+        if (service) LockService.start(context) else LockService.stop(context)
+    }
+
     private fun onDriveState(s: DriveGuard.State) {
         if (destroyed) return
         val wasMoving = lastDriveState == DriveGuard.State.MOVING
         lastDriveState = s
         if (locked) {
             setCoverText(s)
+            answerAsk(false)
             keyboard.visibility = GONE
             appsPanel.visibility = GONE
             exitFullscreen()
@@ -827,6 +884,9 @@ class CarScreen(
                 "phone and allow location (\"Allow all the time\"). Sound keeps playing."
             s == DriveGuard.State.NO_GPS -> "Turn on the phone's location" to
                 "Video is shown only when the phone's GPS says the car is parked. Sound keeps playing."
+            s == DriveGuard.State.LOST -> "GPS signal lost" to
+                "The phone can't tell whether the car is parked (tunnel, underground car park?). " +
+                "The picture comes back once GPS shows it is. Sound keeps playing."
             inCar && !DriveGuard.hasBackgroundLocation(context) -> "Checking that the car is parked…" to
                 "No GPS reading yet. If this stays, open AutoTube on the phone and set location to " +
                 "\"Allow all the time\". Sound keeps playing."
@@ -863,6 +923,67 @@ class CarScreen(
             contentDescription = "Play or pause"
             setOnClickListener { togglePlay() }
         }, LinearLayout.LayoutParams(dp(80), dp(80)))
+    }
+
+    // ---------------------------------------------------------------- a site's yes/no question
+
+    private fun buildAskPanel() {
+        askPanel.apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = GONE
+            isClickable = true
+            setBackgroundColor(0xFA101214.toInt())
+            setPadding(dp(32), dp(20), dp(32), dp(20))
+        }
+        askTitle.apply {
+            setTextColor(0xFFA0A6AA.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            gravity = Gravity.CENTER
+        }
+        askText.apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            gravity = Gravity.CENTER
+            maxLines = 5
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(8), 0, dp(22))
+        }
+        askPanel.addView(askTitle)
+        askPanel.addView(askText)
+        askPanel.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            for (yes in listOf(false, true)) addView(TextView(context).apply {
+                text = if (yes) "OK" else "Cancel"
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = if (yes) context.pressable(0xFF1F8F83.toInt(), ACCENT, 30)
+                else context.pressable(0xFF3A3E41.toInt(), 0xFF55595D.toInt(), 30)
+                setOnClickListener { answerAsk(yes) }
+            }, LinearLayout.LayoutParams(dp(170), dp(64)).apply { setMargins(dp(10), 0, dp(10), 0) })
+        })
+    }
+
+    /** The page waits for the answer, so an unanswered question becomes "Cancel" after a minute. */
+    private fun ask(url: String?, question: String?, r: JsResult) {
+        if (destroyed || locked || askResult != null) return r.cancel()
+        askResult = r
+        exitFullscreen()
+        askTitle.text = (Uri.parse(url ?: "").host?.removePrefix("www.") ?: "This page") + " asks"
+        askText.text = question.orEmpty().take(400)
+        askPanel.visibility = VISIBLE
+        main.postDelayed(askTimeout, 60_000)
+    }
+
+    private fun answerAsk(yes: Boolean) {
+        val r = askResult ?: return
+        askResult = null
+        main.removeCallbacks(askTimeout)
+        askPanel.visibility = GONE
+        try { if (yes) r.confirm() else r.cancel() } catch (e: Exception) { Log.w(TAG, "answer", e) }
     }
 
     // ---------------------------------------------------------------- site fullscreen
@@ -927,6 +1048,7 @@ class CarScreen(
     /** The WebView renderer can be killed under memory pressure; rebuild instead of crashing. */
     private fun recreateWeb() {
         if (destroyed) return
+        answerAsk(false)
         exitFullscreen()
         if (fullMode) applyFull(false)
         val old = web
@@ -952,6 +1074,7 @@ class CarScreen(
             when (u.scheme?.lowercase()) {
                 "http", "https" -> {
                     if (!req.isForMainFrame) return false
+                    endTyped() // a tapped link, or the typed site answered with a redirect
                     // Browser: don't follow redirects / taps to ad and pop-up domains.
                     if (adBlockOn && pageIsWeb && AdBlock.isBlocked(u.host)) {
                         blocked.incrementAndGet()
@@ -978,6 +1101,7 @@ class CarScreen(
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            endTyped()
             if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
             if (url != null && !url.startsWith("chrome-error")) errorCover.visibility = GONE
             pageMediaInfo = false
@@ -997,7 +1121,7 @@ class CarScreen(
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
-            view.evaluateJavascript(JS_INIT, null)
+            view.evaluateJavascript(jsInit, null)
             if (fullMode) view.evaluateJavascript("$JS_FIT(true)", null)
             if (adBlockOn && pageIsWeb) view.evaluateJavascript("$JS_STYLE('autotube-adcss', ${JSONObject.quote(AdBlock.CSS)})", null)
             remember(url)
@@ -1008,7 +1132,7 @@ class CarScreen(
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             // YouTube is a single-page app: most navigation never fires onPageFinished.
             if (carLike) view.evaluateJavascript(JS_KEEP_VISIBLE, null)
-            view.evaluateJavascript(JS_INIT, null)
+            view.evaluateJavascript(jsInit, null)
             if (fullMode) view.evaluateJavascript("$JS_FIT(true)", null)
             remember(url)
             updateAddressBar()
@@ -1016,9 +1140,13 @@ class CarScreen(
         }
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
-            // ERROR_UNKNOWN is mostly a load that was cancelled by the next one: not a failure.
-            if (!req.isForMainFrame || err.errorCode == ERROR_UNKNOWN) return
-            main.post { showLoadError(req.url.toString(), err.description?.toString() ?: "Error ${err.errorCode}") }
+            val why = err.description?.toString() ?: "Error ${err.errorCode}"
+            // A load cancelled by the next one is not a failure.
+            if (!req.isForMainFrame || "ERR_ABORTED" in why) return
+            val typed = typedAddress
+            endTyped()
+            if (typed != null && typed.host == req.url.host && NO_HTTPS.any { it in why }) main.post { loadPlain(typed) }
+            else main.post { showLoadError(req.url.toString(), why) }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -1049,12 +1177,12 @@ class CarScreen(
         override fun onProgressChanged(view: WebView, progress: Int) {
             loadBar.progress = progress
             loadBar.visibility = if (progress in 1..99 && errorCover.visibility != VISIBLE) VISIBLE else GONE
-            if (loadBar.visibility == VISIBLE) loadBar.bringToFront()
         }
 
-        // No dialogs can be shown on the car display: answer them quietly.
+        // Android's own dialogs can't be shown on the car display. Messages and "leave this page?"
+        // are answered quietly; a real question is shown by AutoTube (see ask).
         override fun onJsAlert(v: WebView, url: String?, msg: String?, r: JsResult): Boolean { r.confirm(); return true }
-        override fun onJsConfirm(v: WebView, url: String?, msg: String?, r: JsResult): Boolean { r.confirm(); return true }
+        override fun onJsConfirm(v: WebView, url: String?, msg: String?, r: JsResult): Boolean { ask(url, msg, r); return true }
         override fun onJsBeforeUnload(v: WebView, url: String?, msg: String?, r: JsResult): Boolean { r.confirm(); return true }
 
         // Protected music / video (Widevine DRM) is allowed for the services and the browser, like a
@@ -1096,41 +1224,65 @@ class CarScreen(
             cb.invoke(origin, false, false)
     }
 
-    /** Called by the page (on a WebView thread). */
+    /**
+     * Called by AutoTube's own scripts in the page (on a WebView thread). Android offers this object
+     * to every site and frame, so each call must carry a key ([jsKey], or [startKey] on the start
+     * page) that only AutoTube's scripts were given, and acts only on the page it is meant for.
+     */
     private inner class JsApi {
+        private fun fromScript(k: String?, action: () -> Unit) {
+            if (k == jsKey) main.post { if (!destroyed) action() }
+        }
+
+        private fun fromStartPage(k: String?, action: () -> Unit) {
+            if (k == startKey) main.post { if (!destroyed && web.url == Service.START_URL) action() }
+        }
+
         @JavascriptInterface
-        fun onInputFocus(value: String?, isSearch: Boolean, isPassword: Boolean) = main.post {
-            if (destroyed || locked) return@post
+        fun onInputFocus(k: String?, value: String?, isSearch: Boolean, isPassword: Boolean, hasNext: Boolean) = fromScript(k) {
+            if (locked) return@fromScript
             val s = service
-            val label = if (s == Service.WEB) "this site" else s.label
-            keyboard.open(value ?: "", isSearch, label, suggest = s == Service.YOUTUBE, secret = isPassword)
-        }.let { }
+            val text = value ?: ""
+            // A website's own search box: the words go into it. (YouTube / Prime Video: straight to results.)
+            if (isSearch && s != Service.WEB) keyboard.open(text, true, s.label, suggest = s == Service.YOUTUBE)
+            else keyboard.open(text, false, suggest = false, secret = isPassword,
+                done = if (isSearch) "Search" else if (hasNext) "Next" else "Enter",
+                hint = if (isSearch) "Search this site" else null)
+        }
 
         @JavascriptInterface
-        fun onPlayState(isPlaying: Boolean) = main.post { if (!destroyed) setPlaying(isPlaying) }.let { }
+        fun onPlayState(k: String?, isPlaying: Boolean) = fromScript(k) { setPlaying(isPlaying) }
 
         @JavascriptInterface
-        fun skipAds(): Boolean = prefs.skipAds
+        fun skipAds(k: String?): Boolean = k == jsKey && !pageIsWeb && prefs.skipAds
 
         @JavascriptInterface
-        fun onAd(showing: Boolean) = Log.d(TAG, if (showing) "ad: skipping" else "ad: done, video resumes").let { }
+        fun onAd(k: String?, showing: Boolean) = fromScript(k) { Log.d(TAG, if (showing) "ad: skipping" else "ad: done, video resumes") }
 
         @JavascriptInterface
-        fun onTime(seconds: Int) = main.post {
-            if (!destroyed && YouTubeLinks.isWatchPage(prefs.lastUrl)) prefs.lastTime = seconds
-        }.let { }
+        fun onTime(k: String?, seconds: Int) = fromScript(k) {
+            if (YouTubeLinks.isWatchPage(web.url) && YouTubeLinks.isWatchPage(prefs.lastUrl)) prefs.lastTime = seconds
+        }
+
+        /** YouTube Music: the song (and playlist) playing now, to resume there. */
+        @JavascriptInterface
+        fun onSong(k: String?, id: String?, list: String?, seconds: Int) = fromScript(k) {
+            val url = YouTubeLinks.song(id ?: "", list) ?: return@fromScript
+            if (Uri.parse(web.url ?: "").host != YouTubeLinks.MUSIC) return@fromScript
+            prefs.lastUrl = url
+            prefs.lastTime = seconds
+        }
 
         /** Start page: its search box. */
         @JavascriptInterface
-        fun openAddress() = main.post { if (!destroyed && !locked) openAddress("") }.let { }
+        fun openAddress(k: String?) = fromStartPage(k) { if (!locked) this@CarScreen.openAddress("") }
 
         /** Start page: the × on a bookmark tile. */
         @JavascriptInterface
-        fun removeBookmark(url: String) = main.post {
-            if (destroyed) return@post
+        fun removeBookmark(k: String?, url: String?) = fromStartPage(k) {
             prefs.bookmarks = prefs.bookmarks.filter { it.second != url }
-            if (web.url == Service.START_URL) showStartPage()
-        }.let { }
+            showStartPage()
+        }
     }
 
     // ---------------------------------------------------------------- small views
@@ -1169,6 +1321,8 @@ class CarScreen(
     companion object {
         private const val TAG = "CarScreen"
         private const val RECHECK_MS = 3000L
+        private val NO_HTTPS = listOf("ERR_CONNECTION_REFUSED", "ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED",
+            "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_SSL_PROTOCOL_ERROR")
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = 0xFF0F0F0F.toInt()
@@ -1179,6 +1333,7 @@ class CarScreen(
         private val JS_INIT = """
             (function(){
               if (window.__autotube) return; window.__autotube = true;
+              var K = '__KEY__', AutoTube = window.AutoTube;
               // No ads, like YouTube ReVanced: ad cards are hidden; a video ad is muted, run at 16x and
               // its Skip button pressed, then the video's sound and speed come back. The ad is never
               // seeked to its end: when the real video takes over, the player's "ad" mark can lag
@@ -1204,7 +1359,7 @@ class CarScreen(
                 unmute(v);
               }
               setInterval(function(){
-                var skip = AutoTube.skipAds(), st = document.getElementById('autotube-noads');
+                var skip = AutoTube.skipAds(K), st = document.getElementById('autotube-noads');
                 if (skip && !st && document.head) {
                   st = document.createElement('style'); st.id = 'autotube-noads'; st.textContent = NOADS;
                   document.head.appendChild(st);
@@ -1215,7 +1370,7 @@ class CarScreen(
                   if (!v.__atAd) {
                     v.__atAd = true; v.__atAdOver = false;
                     v.__atAdSrc = v.currentSrc; v.__atAdDur = v.duration;
-                    AutoTube.onAd(true);
+                    AutoTube.onAd(K, true);
                   }
                   if (!isFinite(v.__atAdDur) && isFinite(v.duration)) v.__atAdDur = v.duration;
                   // Same element, but is it still the ad? A new source or a different length means
@@ -1229,7 +1384,7 @@ class CarScreen(
                   var s = document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button');
                   if (s) s.click();
                 } else if (v.__atAd) {
-                  v.__atAd = false; AutoTube.onAd(false);
+                  v.__atAd = false; AutoTube.onAd(K, false);
                   adOver(v);
                 }
               }, 250);
@@ -1243,13 +1398,40 @@ class CarScreen(
                 }
                 return !!t.isContentEditable;
               }
-              function opened(t){
-                if (!editable(t)) return;
-                window.__atEl = t;
-                var ty = (t.getAttribute && t.getAttribute('type') || '').toLowerCase();
-                var hint = [t.name, t.id, t.className, ty, t.getAttribute('aria-label'), t.placeholder].join(' ');
-                AutoTube.onInputFocus(t.isContentEditable ? t.innerText : (t.value || ''), /search/i.test(hint), ty == 'password');
+              function type(t){ return (t.getAttribute && t.getAttribute('type') || '').toLowerCase(); }
+              function isSearch(t){
+                return /search/i.test([t.name, t.id, t.className, type(t), t.getAttribute('aria-label'), t.placeholder].join(' '));
               }
+              // Something a person would still fill in (not hidden, locked or already filled).
+              function toFill(e){
+                if (!editable(e) || e.disabled || e.readOnly || e.value) return false;
+                var r = e.getBoundingClientRect(), c = getComputedStyle(e);
+                return r.width > 1 && r.height > 1 && r.right > 0 && c.visibility != 'hidden' && c.opacity != '0';
+              }
+              // The next empty box of the same form (user name -> password), or null if this is the
+              // last one. Boxes outside any form: only a password box counts as "next".
+              function next(t){
+                if (!t || t.tagName != 'INPUT' || isSearch(t)) return null;
+                var all = Array.prototype.slice.call(t.form ? t.form.elements : document.getElementsByTagName('input'));
+                for (var i = all.indexOf(t) + 1; i > 0 && i < all.length; i++)
+                  if (toFill(all[i]) && (t.form || type(all[i]) == 'password')) return all[i];
+                return null;
+              }
+              function opened(t){
+                if (window.__atQuiet || !editable(t)) return;
+                window.__atEl = t;
+                if (t.getAttribute('inputmode') != 'none') t.setAttribute('inputmode', 'none'); // no phone keyboard
+                AutoTube.onInputFocus(K, t.isContentEditable ? t.innerText : (t.value || ''), isSearch(t), type(t) == 'password', !!next(t));
+              }
+              // Moves on to the next empty box, if there is one (the keyboard's Next key).
+              window.__atNext = function(t){
+                var n = next(t);
+                if (!n) return false;
+                window.__atEl = null;
+                n.focus();
+                if (window.__atEl !== n) opened(n);
+                return true;
+              };
               document.addEventListener('focusin', function(e){ opened(e.target); }, true);
               document.addEventListener('click', function(e){ if (e.target === document.activeElement) opened(e.target); }, true);
               var tick = 0;
@@ -1261,9 +1443,9 @@ class CarScreen(
                   var v = vs[j];
                   if (!v.__at) {
                     v.__at = true;
-                    v.addEventListener('play', function(){ AutoTube.onPlayState(true); });
-                    v.addEventListener('playing', function(){ AutoTube.onPlayState(true); });
-                    v.addEventListener('pause', function(){ AutoTube.onPlayState(false); });
+                    v.addEventListener('play', function(){ AutoTube.onPlayState(K, true); });
+                    v.addEventListener('playing', function(){ AutoTube.onPlayState(K, true); });
+                    v.addEventListener('pause', function(){ AutoTube.onPlayState(K, false); });
                   }
                   // Sites start muted when a page opens without a tap (resume, sent from phone), and
                   // may mute again while they set up. Unmute during the first 10 s of playing of each
@@ -1271,8 +1453,15 @@ class CarScreen(
                   if (v.__atSrc !== v.currentSrc) { v.__atSrc = v.currentSrc; v.__atTicks = 0; }
                   if (!v.paused && v.__atTicks < 10) { v.__atTicks++; if (!v.__atAd && v.muted) unmute(v); }
                 }
-                if (++tick % 5 == 0 && vs.length && !vs[0].paused && location.pathname.indexOf('/watch') == 0)
-                  AutoTube.onTime(Math.floor(vs[0].currentTime));
+                // Where to resume: not during an ad (that would be the ad's time). YouTube Music's
+                // address doesn't follow the song, so there its player is asked what is playing.
+                if (++tick % 5 == 0 && vs.length && !vs[0].paused && !document.querySelector('.ad-showing,.ad-interrupting')) {
+                  var at = Math.floor(vs[0].currentTime), mp = document.getElementById('movie_player');
+                  if (location.hostname == 'music.youtube.com') {
+                    var d = mp && mp.getVideoData && mp.getVideoData();
+                    if (d && d.video_id) AutoTube.onSong(K, d.video_id, (mp.getPlaylistId && mp.getPlaylistId()) || d.list || '', at);
+                  } else if (location.pathname.indexOf('/watch') == 0) AutoTube.onTime(K, at);
+                }
               }, 1000);
             })();
         """.trimIndent()
@@ -1308,7 +1497,10 @@ class CarScreen(
             (function(v){
               var e = window.__atEl || document.activeElement;
               if (!e) return;
+              // (Quiet: this focus is ours, it must not open the keyboard again.)
+              window.__atQuiet = true;
               try { e.focus(); } catch (x) {}
+              window.__atQuiet = false;
               if (e.isContentEditable) e.innerText = v;
               else {
                 var proto = e.tagName == 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -1316,6 +1508,7 @@ class CarScreen(
               }
               e.dispatchEvent(new InputEvent('input', {bubbles: true, data: v, inputType: 'insertText'}));
               e.dispatchEvent(new Event('change', {bubbles: true}));
+              if (window.__atNext && window.__atNext(e)) return;
               var o = {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true};
               var go = e.dispatchEvent(new KeyboardEvent('keydown', o));
               e.dispatchEvent(new KeyboardEvent('keypress', o));

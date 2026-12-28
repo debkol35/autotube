@@ -229,15 +229,7 @@ class MainActivity : Activity() {
             })
             addView(button("Android Auto settings", primary = false) { openAndroidAuto() })
             addView(button("Share car log (for problem reports)", primary = false) { shareLog() })
-            updateButton = button("Check for updates", primary = false) {
-                toast("Checking GitHub…")
-                Updates.check(this@MainActivity, force = true) {
-                    if (!isFinishing) {
-                        refresh()
-                        toast(Updates.available(this@MainActivity)?.let { "AutoTube $it is available" } ?: "You have the latest version")
-                    }
-                }
-            }
+            updateButton = button("Check for updates", primary = false) { checkForUpdates() }
             addView(updateButton)
         })
 
@@ -273,6 +265,22 @@ class MainActivity : Activity() {
         // Keep the browser's ad block list fresh (weekly), and look for a newer AutoTube (daily).
         if (prefs.adBlock && System.currentTimeMillis() - prefs.adBlockUpdated > 7L * 24 * 3600 * 1000) updateAdList(quiet = true)
         Updates.check(this) { if (!isFinishing) refresh() }
+    }
+
+    /** The button: opens the newer version's download if one is known, otherwise asks GitHub now. */
+    private fun checkForUpdates() {
+        if (Updates.available(this) != null) return openUrl(Updates.APK)
+        updateButton.text = "Checking GitHub…" // refresh() puts the button's name back
+        Updates.check(this, force = true) { ok ->
+            if (isFinishing) return@check
+            refresh()
+            val newer = Updates.available(this)
+            toast(when {
+                !ok -> "Couldn't check for updates. Check the internet and try again"
+                newer != null -> "AutoTube $newer is available"
+                else -> "You have the latest version"
+            })
+        }
     }
 
     private fun updateAdList(quiet: Boolean) {
@@ -384,14 +392,14 @@ class MainActivity : Activity() {
 
         // -- Version
         val newer = Updates.available(this)
-        statusUpdate.set(if (newer == null) true else false,
-            if (newer == null) "${Updates.current(this)}, up to date" else "AutoTube $newer is available (you have ${Updates.current(this)})")
-        updateButton.text = if (newer == null) "Check for updates" else "Download AutoTube $newer"
-        updateButton.setOnClickListener {
-            if (Updates.available(this) != null) openUrl(Updates.APK) else Updates.check(this, force = true) {
-                if (!isFinishing) { refresh(); toast(Updates.available(this)?.let { v -> "AutoTube $v is available" } ?: "You have the latest version") }
-            }
+        val have = Updates.current(this)
+        when {
+            newer != null -> statusUpdate.set(false, "AutoTube $newer is available (you have $have)")
+            prefs.updateChecked == 0L -> statusUpdate.set(null, "$have, not checked for updates yet")
+            else -> statusUpdate.set(true, "$have, up to date (checked " +
+                java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(prefs.updateChecked)) + ")")
         }
+        updateButton.text = if (newer == null) "Check for updates" else "Download AutoTube $newer"
 
         // -- The one next step
         when {

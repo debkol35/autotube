@@ -278,6 +278,7 @@ object YouTubeApp {
 
 object YouTubeLinks {
     const val HOME = "https://m.youtube.com/"
+    const val MUSIC = "music.youtube.com"
     private val ID = Regex("^[A-Za-z0-9_-]{11}$")
     private val URL = Regex("https?://\\S+")
 
@@ -286,6 +287,19 @@ object YouTubeLinks {
 
     fun watch(id: String, t: String? = null): String =
         "https://m.youtube.com/watch?v=$id" + (if (t.isNullOrBlank()) "" else "&t=$t")
+
+    /** A song on YouTube Music, in its playlist if it has one; null if [id] isn't a video id. */
+    fun song(id: String, list: String?): String? = if (!ID.matches(id)) null else
+        "https://$MUSIC/watch?v=$id" + (if (list != null && Regex("[A-Za-z0-9_-]{2,80}").matches(list)) "&list=$list" else "")
+
+    /** The same page (site, playlist and all), starting [seconds] in. */
+    fun resumeAt(url: String, seconds: Int): String {
+        val u = Uri.parse(url)
+        val b = u.buildUpon().clearQuery().fragment(null)
+        for (n in u.queryParameterNames) if (n !in setOf("t", "start", "time_continue"))
+            u.getQueryParameters(n).forEach { b.appendQueryParameter(n, it) }
+        return b.appendQueryParameter("t", "${seconds}s").build().toString()
+    }
 
     fun videoId(url: String): String? {
         val u = try { Uri.parse(url) } catch (e: Exception) { return null }
@@ -313,7 +327,11 @@ object YouTubeLinks {
         val url = URL.find(t)?.value?.trimEnd('.', ',', ')', '"', '\'')
         if (url != null) {
             val id = videoId(url)
-            if (id != null) return watch(id, Uri.parse(url).getQueryParameter("t"))
+            if (id != null) {
+                val u = Uri.parse(url)
+                val list = u.getQueryParameter("list")?.takeIf { it.isNotBlank() }
+                return watch(id, u.getQueryParameter("t")) + (if (list == null) "" else "&list=" + Uri.encode(list))
+            }
             val host = Uri.parse(url).host?.lowercase() ?: ""
             if (host == "youtube.com" || host == "www.youtube.com") {
                 return url.replaceFirst("://www.youtube.com", "://m.youtube.com")

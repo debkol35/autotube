@@ -37,6 +37,7 @@ class CarKeyboard(
     private var searchLabel = "YouTube"
     private var suggest = true
     private var secret = false
+    private var hint: String? = null
     private val field = TextView(ctx)
     private val suggestRow = LinearLayout(ctx)
     private lateinit var doneKey: TextView
@@ -127,20 +128,25 @@ class CarKeyboard(
 
     /**
      * @param label what a search looks in ("YouTube", "Prime Video"); [suggest] shows YouTube's
-     * suggestions; [secret] hides the typed text (password boxes: the car screen is visible to all).
+     * suggestions; [secret] hides the typed text (password boxes: the car screen is visible to all);
+     * [done] names the last key; [hint] is shown while nothing is typed.
      */
-    fun open(initial: String, search: Boolean, label: String = "YouTube", suggest: Boolean = true, secret: Boolean = false) {
+    fun open(
+        initial: String, search: Boolean, label: String = "YouTube", suggest: Boolean = true, secret: Boolean = false,
+        done: String = if (search) "Search" else "Enter", hint: String? = null,
+    ) {
         text.setLength(0)
         if (!secret) text.append(initial)
         searchMode = search
         searchLabel = label
         this.suggest = suggest && search
         this.secret = secret
+        this.hint = hint
         shift = false
         capsLock = false
         symbols = false
         buildRows()
-        doneKey.text = if (search) "Search" else "Enter"
+        doneKey.text = done
         visibility = VISIBLE
         changed()
     }
@@ -160,7 +166,7 @@ class CarKeyboard(
 
     private fun changed() {
         if (text.isEmpty()) {
-            field.text = if (searchMode) "Search $searchLabel" else if (secret) "Password" else "Type here"
+            field.text = hint ?: if (searchMode) "Search $searchLabel" else if (secret) "Password" else "Type here"
             field.setTextColor(0xFF8A9095.toInt())
         } else {
             field.text = (if (secret) "•".repeat(text.length) else text.toString()) + "▏"

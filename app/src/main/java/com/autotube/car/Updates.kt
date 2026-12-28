@@ -27,12 +27,16 @@ object Updates {
     fun available(ctx: Context): String? =
         Prefs(ctx).latestVersion?.takeIf { isNewer(it, current(ctx)) }
 
-    /** Checks GitHub in the background (unless checked recently), then calls [done] on the main thread. */
-    fun check(ctx: Context, force: Boolean = false, done: () -> Unit = {}) {
+    /**
+     * Checks GitHub in the background (unless checked recently), then calls [done] on the main
+     * thread: true if GitHub answered, false if it couldn't be asked (no internet).
+     */
+    fun check(ctx: Context, force: Boolean = false, done: (Boolean) -> Unit = {}) {
         val prefs = Prefs(ctx)
         if (!force && System.currentTimeMillis() - prefs.updateChecked < EVERY_MS) return
         val app = ctx.applicationContext
         Thread {
+            var ok = false
             try {
                 val c = URL(API).openConnection() as HttpURLConnection
                 c.connectTimeout = 8000
@@ -44,10 +48,11 @@ object Updates {
                 val tag = JSONObject(body).optString("tag_name").removePrefix("v").trim()
                 prefs.updateChecked = System.currentTimeMillis()
                 prefs.latestVersion = tag.takeIf { it.isNotEmpty() && isNewer(it, current(app)) }
+                ok = tag.isNotEmpty()
             } catch (e: Exception) {
                 Log.d(TAG, "check: $e")
             }
-            Handler(Looper.getMainLooper()).post(done)
+            Handler(Looper.getMainLooper()).post { done(ok) }
         }.start()
     }
 

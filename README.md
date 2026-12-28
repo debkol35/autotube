@@ -53,6 +53,8 @@ Android Auto doesn't let you watch videos, even when the car is parked and you'r
 
 <sub>Screenshots of AutoTube's car screen, taken in its preview on an Android emulator. Video: <i>Big Buck Bunny</i> © Blender Foundation, CC BY 3.0.</sub>
 
+**New in 2.7:** a stricter driving lock (the picture also hides when GPS goes silent, for example in a tunnel), login pages that work with the car keyboard's new Next key, YouTube Music that reopens with its playlist, websites that can't touch AutoTube's own functions, and old `http://` sites that open.
+
 **New in 2.6:** a "Your setup" checklist in the phone app, car screen settings (button bar left or right, bigger text, start in full screen) and a no-internet screen that reloads by itself.
 
 <img src="docs/screenshots/whats-new-2.6.png" alt="AutoTube 2.6: phone app setup checklist, car screen settings, button bar on the right and the no-internet screen">
@@ -168,7 +170,7 @@ If AutoTube makes your waits in the car better, **star this repo** and share it 
 - **Web browser with ad blocking:** Apps → Browser opens any website (music, radio, videos, films). It has an address bar (search or type an address), bookmarks on its start page and a desktop-site switch. Ads, trackers and pop-ups are blocked using a built-in list plus the [StevenBlack hosts](https://github.com/StevenBlack/hosts) list (MIT), downloaded and refreshed weekly by the app.
 - **Prime Video (optional):** the user turns it on and signs in on the phone. It loads in a desktop browser mode with Widevine DRM. Confirmed working on a Samsung Galaxy (Android 17). Other phones or cars may still refuse protected video or show a black picture, and on phones with only software DRM it plays in standard definition.
 - **No Netflix:** Netflix's licence check refuses in-app browsers (error M7111-1957-2050xx), and its app blocks screen mirroring. If the car has an Android head unit, run the Netflix app there instead.
-- **Fail-safe driving lock, on by default:** the picture shows only while the phone's GPS confirms the car is parked. It stays covered while moving, without location permission, with GPS off, or before the first GPS reading. The sound keeps playing. Passengers can switch it off in the phone app, after a warning.
+- **Fail-safe driving lock, on by default:** the picture shows only while the phone's GPS confirms the car is parked. It stays covered while moving, without location permission, with GPS off, before the first GPS reading, or after 10 seconds without a GPS signal (tunnel, underground car park). While the lock is on, a "Driving lock is on" notification keeps GPS readings coming; with the lock off, AutoTube doesn't use GPS at all. The sound keeps playing. Passengers can switch it off in the phone app, after a warning.
 - **Optional ad skipping:** works like ReVanced and can be switched off in Settings.
 - Resumes the last video, and links sent from the phone wait until the car screen opens.
 - **Plays on behind other apps:** when you tap the map, AutoTube becomes the side card ("AutoTube Sound") and keeps playing, with title, picture, play/pause and ±10 s. The TV icon brings the video back; so does the **Show the video** button on the AutoTube Sound page (it shows a car pop-up: tap it). Steering-wheel play/pause works too.
